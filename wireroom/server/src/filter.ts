@@ -114,7 +114,7 @@ const FLAGS: Record<string, number> = { "tcp.flags.fin": 1, "tcp.flags.syn": 2, 
 const PRESENCE: Record<string, string> = { "http.request": "http_request_method", "http.response": "http_response_code" };
 const OWN: Record<string, { column: string; type: "text" | "num" }> = {
   "frame.number": { column: "num", type: "num" }, "frame.len": { column: "len", type: "num" }, "frame.cap_len": { column: "caplen", type: "num" },
-  "wr.conv": { column: "conv", type: "num" }, "wr.src": { column: "src", type: "text" }, "wr.dst": { column: "dst", type: "text" },
+  "wr.conv": { column: "conv", type: "num" }, "wr.src": { column: "src", type: "text" }, "wr.dst": { column: "dst", type: "text" }, "wr.proto": { column: "col_protocol", type: "text" },
 };
 const PAIR_OWN: Record<string, string[]> = { "wr.addr": ["wr.src", "wr.dst"] };
 

@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import { useEffect, useState } from "react";
+import { href, num, nsMs, raw, useShared, utc } from "../api.ts";
+import { Empty, ItemTag, PinButton, ProofLinks, Severity } from "../ui.tsx";
+import { MatchView } from "./entities.tsx";
+import { Assistant } from "./assistant.tsx";
+
+export function Story() {
+  const { data, caseId } = useShared(), a = data.analysis;
+  return <><div className="head"><div className="grow"><h1>What happened</h1><p>{data.info.question ? <>The question: <b style={{ color: "#fff" }}>{data.info.question}</b> </> : null}Only what stood out, in time order. Every line leads to its packets.</p></div></div>
+    <div className="grid side"><div>{a?.story.length ? a.story.map((e: any, n: number) => <Event key={e.id} e={e} day={n === 0 || utc(nsMs(e.time)).slice(0, 10) !== utc(nsMs(a.story[n - 1].time)).slice(0, 10)} />) : <Empty>{data.phase !== "idle" ? "The evidence is being processed. Events appear here when it is done." : "Nothing in this evidence stood out."}</Empty>}</div>
+      <div className="grid"><Assistant />{a && <div className="panel"><header><h2>Checked and set aside</h2></header><div className="body stack"><p className="dim">These looked suspicious to a detector but have an ordinary explanation.</p>{a.alerts.filter((x: any) => x.severity === "low" && x.detector !== "newserver").map((x: any) => <div key={x.id}><a href={href(caseId, "alerts", { alert: x.id })}>{x.title}</a><div className="dim small">{x.why[0]}</div></div>)}</div></div>}</div></div></>;
+}
+function Event({ e, day }: { e: any; day: boolean }) {
+  const { data, caseId } = useShared(), t = utc(nsMs(e.time)), call = e.call && data.analysis.calls.find((c: any) => c.id === e.call), match = e.match && data.analysis.matches.find((m: any) => m.id === e.match), [open, set] = useState(false);
+  return <article className={`event ${e.severity}`}><div className="when">{day && <>{new Date(nsMs(e.time)).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" })}</>}<small>{t.slice(11, 19)} UTC</small></div><div className="dot" /><div className="card"><div className="row" style={{ alignItems: "flex-start", flexWrap: "nowrap" }}><h3 className="grow">{e.title}</h3>{e.items.map((l: string) => <ItemTag key={l} letter={l} />)}<Severity level={e.severity} /></div><p>{e.text}</p>{call?.audio && <Player call={call} />}<ProofLinks proofs={e.proofs} />
+    <div className="row" style={{ marginTop: 9 }}><PinButton small what={{ kind: "event", ref: e.id, title: e.title }} />{e.alerts[0] && <a className="btn small" href={href(caseId, "alerts", { alert: e.alerts[0] })}>How this was found</a>}{match && <button className="btn small" onClick={() => set(!open)}>{open ? "Hide" : "Show"} evidence for and against</button>}<a className="btn small quiet" href={href(caseId, "graph", { t: nsMs(e.time) })}>In the link graph</a></div>{open && match && <div style={{ marginTop: 10 }}><MatchView m={match} /></div>}</div></article>;
+}
+export function Player({ call }: { call: any }) {
+  const { caseId } = useShared(), [url, set] = useState(""), [error, setError] = useState("");
+  useEffect(() => { let u = ""; raw(`/cases/${caseId}/audio/${call.id}`).then((r) => r.blob()).then((b) => set((u = URL.createObjectURL(b))), (e) => setError(e.message)); return () => URL.revokeObjectURL(u); }, [call.id]);
+  return error ? <p className="dim small">{error}</p> : <div className="row" style={{ marginTop: 8 }}>{url && <audio controls src={url} aria-label={`Call from ${call.from} to ${call.to}`} style={{ height: 34 }} />}<span className="dim small">Left: {call.from}. Right: {call.to}. Rebuilt from {num(call.streams)} audio streams.</span></div>;
+}
