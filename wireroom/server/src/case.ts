@@ -1,0 +1,490 @@
+// One case: its evidence, its decisions, its facts, and the pipeline from delivery to answers.
+// SPDX-License-Identifier: GPL-2.0-or-later
+import { EventEmitter } from "node:events";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { Readable } from "node:stream";
+import { Worker } from "node:worker_threads";
+import zlib from "node:zlib";
+import { spawnSync } from "node:child_process";
+import { analyze, type Analysis } from "./analysis.ts";
+import { CORES, DATA, engineEnv, rules, tool } from "./config.ts";
+import { CustodyLog } from "./custody.ts";
+import { checkFilter, decodePart, decodeSettings, filterPart, inParallel, sha256File, sharkd } from "./engine.ts";
+import { Facts, fromId, packetId, quote } from "./facts.ts";
+import { FilterError, plan, type Names } from "./filter.ts";
+import { detectFormat } from "./pcap.ts";
+import type { PartInfo, SplitJob, SplitPolicy, SplitResult } from "./splitter.ts";
+
+export type Role = "field" | "intake" | "analysis" | "review";
+export const ROLES: Record<Role, string> = { field: "Field", intake: "Intake", analysis: "Network Analysis", review: "Review" };
+export type Stage = "received" | "verified" | "processed" | "analyzed" | "reported";
+export const STAGES: Stage[] = ["received", "verified", "processed", "analyzed", "reported"];
+
+export interface Authority { type: string; reference: string; start: string; end: string; content: boolean; devices?: string[] }
+export interface Problem {
+  id: string; kind: "duplicate" | "truncated" | "clock" | "sealed" | "hidden" | "stripped" | "duration" | "decoder" | "content";
+  title: string; text: string; suggestion?: string; state: "open" | "resolved" | "info"; resolution?: string; proof?: { filter: string };
+}
+export interface Item {
+  id: number; letter: string; title: string; fileName: string; collectedBy: string; where: string; how: string;
+  authority: Authority;
+  status: "expected" | "receiving" | "waiting" | "working" | "ready" | "duplicate" | "failed";
+  size: number; sha256: string; copyVerified: string; stored: string; format: string; duplicateOf: string;
+  receivedAt: string; stages: Partial<Record<Stage, string>>; holder: Role; holderSince: string;
+  clockOffsetNs: string; unsealed: boolean; opened: { pair: string; reason: string; role: string; time: string }[];
+  split: Omit<SplitResult, "parts" | "indexFile"> & { parts: PartInfo[] } | null;
+  problems: Problem[]; error: string; timings: Record<string, number>; settings: unknown;
+}
+
+export interface Work {
+  item: number; letter: string; phase: string; started: number; fraction: number; packets: number; total: number; rate: number;
+  lanes: { part: string; done: number; total: number }[]; partsDone: number; partsTotal: number;
+}
+
+export class CaseError extends Error { constructor(message: string, readonly status = 400) { super(message); } }
+const now = () => new Date().toISOString();
+const nsOf = (iso: string) => String(BigInt(Date.parse(iso)) * 1_000_000n);
+
+export interface CaseInfo { id: string; name: string; summary: string; question: string; created: string; deliveryFolder?: string; demo?: boolean }
+
+export class Case extends EventEmitter {
+  readonly dir: string;
+  readonly state: DatabaseSync;
+  readonly custody: CustodyLog;
+  facts!: Facts;
+  info!: CaseInfo;
+  items: Item[] = [];
+  analysis: Analysis | null = null;
+  work: Work | null = null;
+  phase: "idle" | "working" | "analyzing" = "idle";
+  private queue: number[] = [];
+  private running: Promise<void> | null = null;
+  private engineResults = new Map<string, Promise<string>>();
+
+  private constructor(id: string) {
+    super();
+    this.setMaxListeners(50);
+    this.dir = path.join(DATA, "cases", id);
+    fs.mkdirSync(path.join(this.dir, "evidence"), { recursive: true });
+    this.state = new DatabaseSync(path.join(this.dir, "state.sqlite"));
+    this.state.exec(`PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS docs (kind TEXT, id TEXT, json TEXT, PRIMARY KEY (kind, id))`);
+    this.custody = new CustodyLog(path.join(this.dir, "custody.jsonl"), {
+      get: () => this.get("meta", "custodyHead"), set: (v) => this.put("meta", "custodyHead", v),
+    });
+  }
+
+  static async open(id: string, info?: CaseInfo): Promise<Case> {
+    const c = new Case(id);
+    if (info) c.put("meta", "info", info);
+    c.info = c.get("meta", "info")!;
+    if (!c.info) throw new CaseError("There is no such case.", 404);
+    c.items = c.all<Item>("item").sort((a, b) => a.id - b.id);
+    // Work that was cut short by a closed program starts again.
+    for (const i of c.items) if (i.status === "working" || i.status === "receiving") { i.status = i.stored ? "waiting" : "failed"; i.error = i.stored ? "" : "Receiving was interrupted. Deliver the file again."; c.saveItem(i); }
+    c.facts = await Facts.open(path.join(c.dir, "derived", "facts.duckdb"));
+    c.analysis = c.get("derived", "analysis");
+    for (const i of c.items) if (i.status === "waiting") c.enqueue(i.id);
+    return c;
+  }
+  close() { this.facts.close(); this.state.close(); }
+
+  // Small document store for everything people decide --------------------------------------------
+  get<T = any>(kind: string, id: string): T | null {
+    const r = this.state.prepare("SELECT json FROM docs WHERE kind=? AND id=?").get(kind, id) as { json: string } | undefined;
+    return r ? JSON.parse(r.json) : null;
+  }
+  all<T = any>(kind: string): T[] { return (this.state.prepare("SELECT json FROM docs WHERE kind=? ORDER BY rowid").all(kind) as { json: string }[]).map((r) => JSON.parse(r.json)); }
+  put(kind: string, id: string, value: unknown) {
+    this.state.prepare("INSERT INTO docs VALUES (?,?,?) ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json").run(kind, id, JSON.stringify(value));
+    if (kind !== "meta") this.changed(kind);
+  }
+  remove(kind: string, id: string) { this.state.prepare("DELETE FROM docs WHERE kind=? AND id=?").run(kind, id); this.changed(kind); }
+  changed(what: string) { this.emit("event", { type: "changed", what }); }
+  saveItem(i: Item) { this.put("item", String(i.id), i); }
+  item(letter: string): Item {
+    const i = this.items.find((x) => x.letter === letter);
+    if (!i) throw new CaseError(`There is no evidence item ${letter}.`, 404);
+    return i;
+  }
+  names: Names = { item: (letter) => this.items.find((x) => x.letter === letter.toUpperCase())?.id ?? null };
+  letterOf(id: number) { return this.items[id - 1]?.letter ?? "?"; }
+
+  // Intake --------------------------------------------------------------------------------------
+
+  expect(d: { letter?: string; title: string; file: string; collectedBy: string; where: string; how: string; authority: Authority }): Item {
+    const rule = rules.rules[d.authority.type];
+    if (!rule) throw new CaseError("Choose the type of legal authority.");
+    const s = Date.parse(d.authority.start), e = Date.parse(d.authority.end);
+    if (!(s < e)) throw new CaseError("The authority's end has to be after its start.");
+    if (rule.onlyCoveredDevices && !d.authority.devices?.length) throw new CaseError(`${rule.label}: name at least one covered device.`);
+    const id = this.items.length + 1;
+    const letter = d.letter ?? String.fromCharCode(64 + ((id - 1) % 26) + 1) + (id > 26 ? Math.ceil(id / 26) : "");
+    const authority = { ...d.authority, content: d.authority.content && rule.mayReadContent, devices: d.authority.devices ?? [] };
+    const item: Item = {
+      id, letter, title: d.title, fileName: d.file, collectedBy: d.collectedBy, where: d.where, how: d.how, authority, status: "expected", size: 0, sha256: "", copyVerified: "",
+      stored: "", format: "", duplicateOf: "", receivedAt: "", stages: {}, holder: "intake", holderSince: now(), clockOffsetNs: "0", unsealed: false, opened: [], split: null, problems: [], error: "", timings: {}, settings: null,
+    };
+    if (rule.maxDays && (e - s) / 86_400_000 > rule.maxDays + 0.01) {
+      item.problems.push({ id: "duration", kind: "duration", state: "open", title: "Authority runs longer than allowed", text: `${rule.label}s run at most ${rule.maxDays} days in these rules. The dates given cover ${Math.round((e - s) / 86_400_000)} days.`, suggestion: "Check the dates on the order." });
+    }
+    this.items.push(item);
+    this.saveItem(item);
+    this.custody.add("intake", "Delivery registered", letter, { title: d.title, file: d.file, collectedBy: d.collectedBy, where: d.where, how: d.how, authority });
+    return item;
+  }
+
+  /** Takes in one file: hash while reading, copy into the evidence store, read the copy back and compare. */
+  async receive(item: Item, source: Readable, size: number, role: Role): Promise<Item> {
+    if (item.status !== "expected" && item.status !== "failed") throw new CaseError(`Item ${item.letter} was already received.`);
+    const start = performance.now();
+    item.status = "receiving";
+    item.error = "";
+    item.sha256 = item.copyVerified = "";
+    item.receivedAt = now();
+    item.size = size;
+    this.saveItem(item);
+    const temp = path.join(this.dir, "evidence", `.receiving-${item.id}`);
+    const hash = crypto.createHash("sha256");
+    let done = 0, shown = 0;
+    const report = (phase: string, n: number) => { if (n - shown > 16e6 || n === size) { shown = n; this.emit("event", { type: "receiving", item: item.letter, phase, done: n, size }); } };
+    try {
+      const out = await fs.promises.open(temp, "w");
+      try {
+        for await (const chunk of source) { hash.update(chunk); await out.write(chunk); done += chunk.length; report("hash and copy", done); }
+        await out.sync();
+      } finally { await out.close(); }
+      if (size && done !== size) throw new CaseError(`Only ${done} of ${size} bytes arrived.`);
+      item.size = done;
+      item.sha256 = hash.digest("hex");
+      item.stages.received = now();
+      this.custody.add(role, "Evidence received and hashed", item.letter, { file: item.fileName, bytes: done, sha256: item.sha256 });
+      shown = 0;
+      const copy = await sha256File(temp, (n) => report("check copy", n));
+      if (copy !== item.sha256) throw new CaseError("The stored copy does not match the delivery. Nothing was kept.");
+      item.copyVerified = copy;
+      item.stages.verified = now();
+      item.timings.receive = (performance.now() - start) / 1000;
+      // Of two equal files, the one registered first is kept. Wait for its hash if it is still arriving.
+      while (this.items.some((x) => x.id < item.id && x.status === "receiving" && !x.copyVerified && x.size === item.size)) await new Promise((r) => setTimeout(r, 50));
+      const twin = this.items.find((x) => x !== item && x.sha256 === item.sha256 && (x.stored || (x.id < item.id && x.copyVerified)));
+      if (twin) {
+        fs.rmSync(temp);
+        item.status = "duplicate";
+        item.duplicateOf = twin.letter;
+        item.problems = [{ id: "duplicate", kind: "duplicate", state: "resolved", title: `Exact duplicate of item ${twin.letter}`, text: `The SHA-256 hash is the same as item ${twin.letter}, so the two files are identical, byte for byte. The delivery is recorded and the second copy was not kept.`, resolution: "Recorded, not processed twice" }];
+        this.custody.add(role, "Duplicate delivery recorded", item.letter, { sameAs: twin.letter, sha256: item.sha256 });
+      } else {
+        const stored = path.join(this.dir, "evidence", `${item.sha256}.evidence`);
+        fs.renameSync(temp, stored);
+        fs.chmodSync(stored, 0o444);
+        item.stored = path.basename(stored);
+        item.status = "waiting";
+        this.custody.add(role, "Copy stored read-only and checked against the first hash", item.letter, { sha256: copy });
+      }
+    } catch (e) {
+      fs.rmSync(temp, { force: true });
+      item.status = "failed";
+      item.error = (e as Error).message;
+      this.custody.add(role, "Intake failed", item.letter, { error: item.error });
+    }
+    this.saveItem(item);
+    if (item.status === "waiting") this.enqueue(item.id);
+    return item;
+  }
+
+  receiveFile(item: Item, file: string, role: Role) { return this.receive(item, fs.createReadStream(file, { highWaterMark: 4 << 20 }), fs.statSync(file).size, role); }
+  evidencePath(i: Item) { return path.join(this.dir, "evidence", i.stored); }
+  partDir(i: Item) { return path.join(this.dir, "derived", "parts", String(i.id)); }
+
+  // Pipeline ------------------------------------------------------------------------------------
+
+  enqueue(id: number) {
+    if (!this.queue.includes(id)) this.queue.push(id);
+    this.running ??= this.drain().finally(() => { this.running = null; });
+  }
+  async settled() { while (this.running) await this.running; }
+
+  private async drain() {
+    await new Promise((r) => setTimeout(r, 50));
+    const touched: Item[] = [];
+    this.phase = "working";
+    while (this.queue.length || this.items.some((i) => i.status === "receiving")) {
+      if (!this.queue.length) { await new Promise((r) => setTimeout(r, 100)); continue; }
+      // Small deliveries first: they are ready while the big one is still on its way.
+      this.queue.sort((a, b) => this.items[a - 1].size - this.items[b - 1].size);
+      const item = this.items[this.queue.shift()! - 1];
+      try { await this.process(item); touched.push(item); } catch (e) {
+        item.status = "failed";
+        item.error = (e as Error).message;
+        this.custody.add("intake", "Processing failed", item.letter, { error: item.error });
+        this.saveItem(item);
+      }
+    }
+    this.work = null;
+    if (touched.length) {
+      this.phase = "analyzing";
+      const t = performance.now();
+      this.emit("event", { type: "phase", phase: "analyzing" });
+      try {
+        await this.facts.finish();
+        for (const i of touched) { i.timings.order = (performance.now() - t) / 1000; i.timings.searchable = (Date.now() - Date.parse(i.receivedAt)) / 1000; this.saveItem(i); }
+        this.engineResults.clear();
+        this.emit("event", { type: "searchable" });
+        await this.analyzeAll();
+        for (const i of touched) {
+          i.status = "ready"; i.stages.analyzed = now(); i.holder = "analysis"; i.holderSince = now();
+          i.timings.analyze = (performance.now() - t) / 1000 - i.timings.order;
+          this.saveItem(i);
+          this.custody.add("analysis", "Analysis finished", i.letter, { packetsDecoded: i.split?.kept ?? 0 });
+        }
+      } catch (e) {
+        for (const i of touched) { i.status = "failed"; i.error = `Analysis failed: ${(e as Error).message}`; this.saveItem(i); }
+        console.error(e);
+      }
+    }
+    this.phase = "idle";
+    this.emit("event", { type: "phase", phase: "idle" });
+  }
+
+  async analyzeAll() {
+    this.analysis = await analyze(this);
+    this.put("derived", "analysis", this.analysis);
+  }
+
+  private policy(i: Item): SplitPolicy {
+    const rule = rules.rules[i.authority.type];
+    return { start: nsOf(i.authority.start), end: nsOf(i.authority.end), content: i.authority.content && rule.mayReadContent, devices: rule.onlyCoveredDevices ? i.authority.devices ?? [] : [], opened: i.opened.map((o) => o.pair), unsealed: i.unsealed };
+  }
+
+  private async process(item: Item) {
+    item.status = "working";
+    this.saveItem(item);
+    const began = performance.now();
+    const work: Work = { item: item.id, letter: item.letter, phase: "split", started: Date.now(), fraction: 0, packets: 0, total: 0, rate: 0, lanes: [], partsDone: 0, partsTotal: 0 };
+    this.work = work;
+    const push = () => this.emit("event", { type: "work", work });
+    push();
+    const dir = this.partDir(item);
+    await sharkd.forget(path.join(this.dir, "derived", "slices"));
+    fs.rmSync(path.join(this.dir, "derived", "slices"), { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+
+    let source = this.evidencePath(item);
+    let format = detectFormat(source);
+    item.format = format;
+    const copy = path.join(dir, "readable.pcapng");
+    if (format === "gzip") {
+      await new Promise<void>((ok, fail) => fs.createReadStream(source).pipe(zlib.createGunzip()).on("error", fail).pipe(fs.createWriteStream(copy)).on("error", fail).on("finish", () => ok()));
+      source = copy;
+      format = detectFormat(source);
+    }
+    if (format === "other") {                 // any other format the engine can read
+      const target = path.join(dir, "converted.pcapng");
+      const r = spawnSync(tool("editcap"), ["-F", "pcapng", source, target], { env: engineEnv(), encoding: "utf8", windowsHide: true, timeout: 600_000 });
+      if (r.status !== 0) throw new Error("This is not a capture file that the engine can read.");
+      source = target;
+    }
+    const job: SplitJob = { source, outDir: dir, parts: CORES * 3, policy: this.policy(item), clockOffsetNs: item.clockOffsetNs };
+    if (item.size < 3e6) job.parts = 4;
+    const split = await splitInWorker(job, (packets, fraction) => { work.packets = packets; work.fraction = fraction; push(); });
+    for (const f of ["readable.pcapng", "converted.pcapng"]) fs.rmSync(path.join(dir, f), { force: true });
+    item.timings.split = (performance.now() - began) / 1000;
+
+    work.phase = "decode";
+    work.total = split.kept;
+    work.packets = 0;
+    work.fraction = 0;
+    work.partsTotal = split.parts.length;
+    const width = CORES;
+    work.lanes = Array.from({ length: width }, () => ({ part: "", done: 0, total: 0 }));
+    const decodeStart = performance.now();
+    const done = new Map<string, number>();
+    let last = 0;
+    const sorted = [...split.parts].sort((a, b) => b.packets - a.packets);
+    const failures: { part: string; error: string; rows: number; packets: number }[] = [];
+    await inParallel(sorted, width, async (part, lane) => {
+      const l = work.lanes[lane];
+      l.part = part.file; l.done = 0; l.total = part.packets;
+      const r = await decodePart(path.join(dir, part.file), path.join(dir, `${part.file}.tsv`), (row) => {
+        l.done = row;
+        done.set(part.file, row);
+        work.packets = [...done.values()].reduce((a, b) => a + b, 0);
+        work.fraction = split.kept ? work.packets / split.kept : 1;
+        work.rate = work.packets / ((performance.now() - decodeStart) / 1000);
+        if (performance.now() - last > 100) { last = performance.now(); push(); }
+      });
+      work.partsDone++;
+      if (!r.ok) failures.push({ part: part.file, error: r.error, rows: r.rows, packets: part.packets });
+    });
+    item.timings.decode = (performance.now() - decodeStart) / 1000;
+    work.phase = "store";
+    work.fraction = 1;
+    push();
+    const storeStart = performance.now();
+    await this.facts.loadItem(item.id, split.indexFile, sorted.map((p) => path.join(dir, `${p.file}.tsv`)));
+    for (const p of split.parts) fs.rmSync(path.join(dir, `${p.file}.tsv`), { force: true });
+    fs.rmSync(split.indexFile, { force: true });
+    item.timings.store = (performance.now() - storeStart) / 1000;
+    const { indexFile: _, ...rest } = split;
+    item.split = rest;
+    item.settings = decodeSettings();
+    item.stages.processed = now();
+    this.findProblems(item, failures);
+    this.saveItem(item);
+    this.custody.add("intake", "Processed", item.letter, {
+      packets: split.packets, decoded: split.kept, sealed: split.sealed, cutToAddressing: split.stripped, engine: (item.settings as any).engine, clockCorrectionSeconds: Number(BigInt(item.clockOffsetNs)) / 1e9,
+    });
+  }
+
+  private findProblems(item: Item, failures: { part: string; error: string; rows: number; packets: number }[]) {
+    const s = item.split!;
+    const keep = item.problems.filter((p) => ["duration", "duplicate"].includes(p.kind));
+    const old = new Map(item.problems.map((p) => [p.id, p]));
+    const add = (p: Problem) => keep.push(p);
+    const count = (n: number) => n.toLocaleString("en-US");
+    if (s.truncated) add({ id: "truncated", kind: "truncated", state: "info", title: "The file is cut off", text: `${s.problem} The ${count(s.packets)} packets before that point are complete and were used. ${count(s.bytesLeft)} bytes at the end could not be read.`, suggestion: "Ask the source whether a complete copy exists." });
+    if (item.clockOffsetNs !== "0") add({ ...(old.get("clock") ?? { id: "clock", kind: "clock", title: "The collection clock was wrong", text: "" }), state: "resolved" } as Problem);
+    else if (s.clock && absBig(BigInt(s.clock.medianNs)) >= 5_000_000_000n) {
+      const seconds = Math.round(Number(BigInt(s.clock.medianNs)) / 1e9);
+      add({ id: "clock", kind: "clock", state: "open", title: `The collection clock was ${spell(Math.abs(seconds))} ${seconds > 0 ? "slow" : "fast"}`,
+        text: `${s.clock.samples} answers from a time server inside this capture disagree with the capture's own time stamps, all by the same amount (they differ by ${(Number(BigInt(s.clock.spreadNs)) / 1e6).toFixed(0)} ms at most).`,
+        suggestion: `Add ${seconds} seconds to every time stamp`, proof: { filter: `wr.item == "${item.letter}" && ntp && frame.number in {${s.clock.packets.join(", ")}}` } });
+    }
+    if (s.sealed) {
+      const hours = (Number(BigInt(s.sealedLast) - BigInt(s.sealedFirst)) / 3.6e12);
+      add({ id: "sealed", kind: "sealed", state: old.get("sealed")?.state === "resolved" ? "resolved" : "open", resolution: old.get("sealed")?.resolution, title: `${count(s.sealed)} packets are outside the authorized dates`,
+        text: `They cover ${hours.toFixed(0)} hours, from ${isoNs(s.sealedFirst)} to ${isoNs(s.sealedLast)}. The authority ends at ${item.authority.end.replace("T", " ").replace(/:00Z$/, " UTC")}. They are sealed: counted, never decoded, not searchable.`, suggestion: "Review records a decision." });
+    }
+    if (s.hidden) add({ id: "hidden", kind: "hidden", state: "info", title: `${count(s.hidden)} packets belong to people the order does not cover`, text: `Only addressing was kept for them. The order covers ${(item.authority.devices ?? []).join(", ")}. Opening someone else's traffic takes a written reason, which goes into the custody log.` });
+    if (!item.authority.content) add({ id: "content", kind: "content", state: "info", title: "Addressing only", text: `This authority does not allow reading content. ${count(s.stripped)} packets were cut down to addresses, ports, sizes and times before anything was decoded.` });
+    for (const f of failures) add({ id: `decoder-${f.part}`, kind: "decoder", state: "info", title: "Part of this item could not be decoded", text: `The decoder stopped on ${f.part} after ${count(f.rows)} of ${count(f.packets)} packets (${f.error}). The rest are listed with addresses and times missing, marked "not decoded". Other parts are complete.` });
+    item.problems = keep;
+  }
+
+  // Decisions -----------------------------------------------------------------------------------
+
+  private idle() { if (this.phase !== "idle") throw new CaseError("Evidence is being processed. Try again when it has finished.", 409); }
+
+  applyClock(letter: string, role: Role) {
+    this.idle();
+    const item = this.item(letter);
+    if (!["intake", "review"].includes(role)) throw new CaseError("Intake or Review can correct a clock.", 403);
+    const p = item.problems.find((x) => x.id === "clock");
+    if (!p || p.state !== "open" || !item.split?.clock) throw new CaseError("There is no open clock problem on this item.");
+    const seconds = Math.round(Number(BigInt(item.split.clock.medianNs)) / 1e9);
+    item.clockOffsetNs = String(BigInt(seconds) * 1_000_000_000n);
+    p.state = "resolved";
+    p.resolution = `${ROLES[role]} added ${seconds} seconds to every time stamp in the results. The evidence file was not changed.`;
+    this.custody.add(role, "Clock correction applied to the results, not to the evidence", letter, { seconds, samples: item.split.clock.samples });
+    this.reprocess(item);
+  }
+
+  decideSealed(letter: string, open: boolean, reason: string, role: Role) {
+    this.idle();
+    const item = this.item(letter);
+    if (role !== rules.whoMayDecideOnSealed) throw new CaseError("Only Review can decide on sealed packets.", 403);
+    if (reason.trim().length < 10) throw new CaseError("Write down the reason for this decision (at least 10 characters).");
+    const p = item.problems.find((x) => x.id === "sealed");
+    if (!p) throw new CaseError("This item has no sealed packets.");
+    p.state = "resolved";
+    p.resolution = open ? `Opened by Review: ${reason}` : `Review keeps them sealed: ${reason}`;
+    this.custody.add(role, open ? "Sealed packets opened" : "Sealed packets stay sealed", letter, { packets: item.split?.sealed, reason });
+    if (open) { item.unsealed = true; this.reprocess(item); } else this.saveItem(item);
+  }
+
+  openHidden(letter: string, pair: string, reason: string, role: Role) {
+    this.idle();
+    const item = this.item(letter);
+    if (!rules.whoMayOpenHidden.includes(role)) throw new CaseError("Network Analysis or Review can open hidden traffic.", 403);
+    if (reason.trim().length < 10) throw new CaseError("Write down why this traffic has to be opened (at least 10 characters).");
+    if (!item.split?.hiddenPairs.some(([p]) => p === pair)) throw new CaseError("There is no hidden traffic between these two addresses.");
+    if (!item.authority.content) throw new CaseError("This authority never allows reading content.", 403);
+    item.opened.push({ pair, reason, role, time: now() });
+    this.custody.add(role, "Hidden traffic opened", letter, { between: pair.split("|"), reason });
+    this.reprocess(item);
+  }
+
+  private reprocess(item: Item) { item.status = "waiting"; this.saveItem(item); this.enqueue(item.id); }
+
+  setHolder(letter: string, holder: Role, role: Role) {
+    const i = this.item(letter);
+    i.holder = holder; i.holderSince = now();
+    this.custody.add(role, `Handed to ${ROLES[holder]}`, letter);
+    this.saveItem(i);
+  }
+
+  /** Hashes every stored original again and walks the custody chain. */
+  async verifyEvidence(role: Role, onProgress?: (letter: string, fraction: number) => void) {
+    const results: { letter: string; expected: string; actual: string; ok: boolean }[] = [];
+    for (const i of this.items) {
+      if (!i.stored) continue;
+      const file = this.evidencePath(i);
+      const actual = fs.existsSync(file) ? await sha256File(file, (n) => onProgress?.(i.letter, n / i.size)) : "missing";
+      results.push({ letter: i.letter, expected: i.sha256, actual, ok: actual === i.sha256 });
+    }
+    const chain = this.custody.verify();
+    const ok = chain.ok && results.every((r) => r.ok);
+    // A broken log is reported, not extended: adding to it would hide where it broke.
+    if (chain.ok) this.custody.add(role, ok ? "Evidence checked: every hash matches" : "Evidence checked: A HASH DOES NOT MATCH", "", { items: results.map((r) => ({ item: r.letter, ok: r.ok })) });
+    return { ok, time: now(), results, chain };
+  }
+
+  // Search --------------------------------------------------------------------------------------
+
+  /** Turns a display filter into SQL. Engine answers are stored, so each is worked out once. */
+  async where(filter: string, only?: "engine"): Promise<{ sql: string; by: "database" | "engine" | "both"; ms: number }> {
+    const start = performance.now();
+    const p = plan(filter, this.names, only);
+    if (!p.engine) return { sql: p.sql, by: "database", ms: 0 };
+    const reason = await checkFilter(p.engine);
+    if (reason) throw new FilterError(reason);
+    const table = `eng_${p.key}`;
+    let job = this.engineResults.get(p.key + (p.sql === "true" ? "" : p.sql));
+    if (!job) {
+      job = this.runEngineFilter(p.engine, p.sql, `${table}_${crypto.createHash("sha1").update(p.sql).digest("hex").slice(0, 6)}`);
+      this.engineResults.set(p.key + (p.sql === "true" ? "" : p.sql), job);
+      job.catch(() => this.engineResults.delete(p.key + (p.sql === "true" ? "" : p.sql)));
+    }
+    const name = await job;
+    return { sql: `(${p.sql}) AND id IN (SELECT id FROM ${name})`, by: p.sql === "true" ? "engine" : "both", ms: performance.now() - start };
+  }
+
+  private async runEngineFilter(filter: string, narrow: string, table: string): Promise<string> {
+    const parts = await this.facts.rows<{ item: number; part: number; n: number }>(`SELECT item, part, count(*)::INTEGER n FROM packets WHERE ${narrow} GROUP BY 1,2 ORDER BY 3 DESC`);
+    const tmp = path.join(this.dir, "derived", `${table}.csv`);
+    const results = await inParallel(parts, CORES, async (p) => {
+      const file = path.join(this.partDir(this.items[p.item - 1]), `part-${String(p.part).padStart(2, "0")}.pcapng`);
+      return { ...p, ...(await filterPart(file, filter)) };
+    });
+    const bad = results.find((r) => r.error && !r.rows.length);
+    if (bad) throw new FilterError(`The engine could not run this filter: ${bad.error.split("\n")[0]}`);
+    fs.writeFileSync(tmp, results.map((r) => r.rows.map((n) => `${r.item},${r.part},${n}\n`).join("")).join(""));
+    await this.facts.run(`CREATE OR REPLACE TABLE ${table} AS SELECT p.id FROM read_csv(${quote(tmp.replace(/\\/g, "/"))}, header=false, auto_detect=false, columns={'item':'INTEGER','part':'SMALLINT','seq':'INTEGER'}) e JOIN packets p USING (item, part, seq)`);
+    fs.rmSync(tmp);
+    return table;
+  }
+
+  packetIds(letter: string, nums: number[]) { const i = this.item(letter); return nums.map((n) => packetId(i.id, n)); }
+  describeId(id: number) { const { item, num } = fromId(id); return { item: this.letterOf(item), num }; }
+}
+
+const absBig = (v: bigint) => (v < 0n ? -v : v);
+export const isoNs = (ns: string | bigint) => new Date(Number(BigInt(ns) / 1_000_000n)).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
+export function spell(seconds: number) {
+  const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = Math.round(seconds % 60);
+  const unit = (n: number, w: string) => (n ? `${n} ${w}${n === 1 ? "" : "s"}` : "");
+  return [unit(h, "hour"), unit(m, "minute"), unit(s, "second")].filter(Boolean).join(" ") || "0 seconds";
+}
+
+function splitInWorker(job: SplitJob, onProgress: (packets: number, fraction: number) => void): Promise<SplitResult> {
+  return new Promise((resolve, reject) => {
+    const w = new Worker(new URL("./split-worker.mjs", import.meta.url), { workerData: job });
+    w.on("message", (m) => { if (m.result) resolve(m.result); else onProgress(m.packets, m.fraction); });
+    w.on("error", reject);
+    w.on("exit", (code) => { if (code) reject(new Error(`The splitter ended with code ${code}.`)); });
+  });
+}

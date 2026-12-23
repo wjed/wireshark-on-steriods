@@ -1,0 +1,37 @@
+{
+  "name": "wireroom",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Case analysis for network captures, built on the Wireshark engine. Demonstration software.",
+  "license": "GPL-2.0-or-later",
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "dev:web": "vite web",
+    "start": "node dist/server.mjs",
+    "demo": "node dist/cli.mjs demo",
+    "typecheck": "tsc --noEmit",
+    "test": "node dist/tests.mjs"
+  },
+  "dependencies": {
+    "@duckdb/node-api": "^2.0.1-r.2",
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/rajdhani": "^5.3.1",
+    "echarts": "^6.1.0",
+    "graphology": "^0.26.0",
+    "graphology-layout-forceatlas2": "^0.10.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sigma": "^4.1.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}

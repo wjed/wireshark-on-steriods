@@ -1,0 +1,13 @@
+{
+  "name": "WIREROOM",
+  "tagline": "From raw capture to court-ready explanation",
+  "marking": { "text": "UNCLASSIFIED // DEMONSTRATION DATA", "background": "#007A33", "color": "#FFFFFF" },
+  "disclaimer": "Demonstration software. Not affiliated with or endorsed by any government agency. Synthetic data.",
+  "engineNotice": "Built on the Wireshark engine. Not affiliated with the Wireshark Foundation.",
+  "colors": {
+    "background": "#000000", "panel": "#111111", "raised": "#111827", "text": "#FFFFFF",
+    "accent": "#FDDF00", "alert": "#B22234", "blue": "#084E8D", "gold": "#E5AC24", "red": "#BF2428"
+  },
+  "charts": ["#3D8FD6", "#E5AC24", "#E0575B", "#7FB8E6", "#B9C2CF", "#8E6FC1", "#4FA98A", "#C98A5B"],
+  "emblem": "emblem.svg"
+}

@@ -1,0 +1,20 @@
+import { split } from "../server/src/splitter.ts";
+import { decodePart, inParallel, stopEngines } from "../server/src/engine.ts";
+import { Facts } from "../server/src/facts.ts";
+import fs from "node:fs"; import path from "node:path";
+const P={start:"0",end:"9000000000000000000",content:true,devices:[],opened:[],unsealed:false};
+const out="C:/dev/wireroom-data/tmp/A"; fs.rmSync(out,{recursive:true,force:true}); fs.rmSync("C:/dev/wireroom-data/tmp/f.duckdb",{force:true});
+let t=performance.now(); const lap=(n:string)=>{const x=performance.now();console.log(n,((x-t)/1000).toFixed(1));t=x;};
+const r=split({source:`C:/dev/wireroom-data/demo/silent-harbor/A_company-gateway.pcapng`,outDir:out,parts:24,policy:P,clockOffsetNs:"0"}); lap("split "+r.parts.map(p=>p.packets).join(" "));
+const W=+(process.argv[2]||8);
+const parts=[...r.parts].sort((a,b)=>b.packets-a.packets);
+const res=await inParallel(parts,W,(p)=>decodePart(path.join(out,p.file),path.join(out,p.file+".tsv"),()=>{})); lap("decode x"+W+" "+res.filter(x=>!x.ok).map(x=>x.error));
+stopEngines();
+const f=await Facts.open("C:/dev/wireroom-data/tmp/f.duckdb");
+await f.loadItem(1,r.indexFile,parts.map(p=>path.join(out,p.file+".tsv"))); lap("load");
+await f.finish(); lap("finish");
+console.log(await f.rows("SELECT count(*) n, count(*) FILTER (NOT decoded) bad, count(DISTINCT conv) c, count(*) FILTER (ip_src IS NULL) noip FROM packets"));
+console.log(await f.rows("SELECT field, count(*) n FROM more GROUP BY 1 ORDER BY 2 DESC LIMIT 12"));
+for (const q of ["ip_src='10.20.10.31' OR ip_dst='10.20.10.31'","contains(dns_qry_name,'metrics-cdn')","contains(http_cookie,'hl_uid')","col_protocol='TLSv1.3'","1=1"]) { t=performance.now();
+ const n=await f.one(`SELECT count(*) n FROM packets WHERE ${q}`); const a=performance.now()-t; const rows=await f.rows(`SELECT id,ts,src,dst,col_protocol,len,col_info FROM packets WHERE ${q} ORDER BY ts,id LIMIT 200 OFFSET ${n.n>1e6?800000:0}`); console.log(q,n.n,a.toFixed(0)+"ms",(performance.now()-t).toFixed(0)+"ms");}
+f.close();
