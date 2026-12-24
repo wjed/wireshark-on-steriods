@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { hostNames, prove, type Proof } from "./analysis.ts";
 import { isoNs, ROLES, type Case, type Role } from "./case.ts";
 import { brand, PORT, ROOT, rules } from "./config.ts";
@@ -120,13 +121,15 @@ export async function buildReport(c: Case, role: Role, summary: string): Promise
   return report;
 }
 
-/** Microsoft Edge comes with Windows and prints pages without a network. */
+/** Microsoft Edge comes with Windows and prints pages without a network. On a Mac the program's own window does it. */
 function printPdf(html: string, pdf: string): Promise<void> {
-  const exe = [process.env.WIRETRAIL_BROWSER, "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"].find((x) => x && fs.existsSync(x));
+  const exe = [process.env.WIRETRAIL_BROWSER, "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Chromium.app/Contents/MacOS/Chromium", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((x) => x && fs.existsSync(x));
+  const own = process.env.WIRETRAIL_PRINTER;
+  if (own) return new Promise((resolve, reject) => { const p = spawn(own, ["--pdf", html, pdf], { stdio: "ignore" }), timer = setTimeout(() => p.kill(), 90_000); p.on("error", reject); p.on("exit", () => { clearTimeout(timer); if (fs.existsSync(pdf)) resolve(); else reject(new Error("The PDF could not be made.")); }); });
   if (!exe) return Promise.reject(new Error("The PDF needs Microsoft Edge or Chrome on this PC. The web page version was saved."));
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "wiretrail-print-"));
   return new Promise((resolve, reject) => {
-    const p = spawn(exe, ["--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions", "--disable-background-networking", "--disable-sync", "--disable-component-update", `--user-data-dir=${profile}`, "--no-pdf-header-footer", "--generate-pdf-document-outline", `--print-to-pdf=${pdf}`, `file:///${html.replace(/\\/g, "/")}`], { stdio: "ignore", windowsHide: true });
+    const p = spawn(exe, ["--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions", "--disable-background-networking", "--disable-sync", "--disable-component-update", `--user-data-dir=${profile}`, "--no-pdf-header-footer", "--generate-pdf-document-outline", `--print-to-pdf=${pdf}`, pathToFileURL(html).href], { stdio: "ignore", windowsHide: true });
     const timer = setTimeout(() => p.kill(), 60_000);
     p.on("error", reject);
     p.on("exit", () => {

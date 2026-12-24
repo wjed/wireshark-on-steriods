@@ -81,7 +81,7 @@ on("GET", "/boot", async () => ({
 }));
 /** Starts a program that stays when this one ends. The desktop program ends everything it started itself. */
 function startOutside(program: string, file: string) {
-  if (!process.env.WIRETRAIL_DESKTOP) { spawn(program, ["-r", file], { detached: true, stdio: "ignore" }).unref(); return; }
+  if (process.platform !== "win32" || !process.env.WIRETRAIL_DESKTOP) { spawn(program, ["-r", file], { detached: true, stdio: "ignore" }).unref(); return; }
   spawn("powershell", ["-NoProfile", "-NonInteractive", "-Command", "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$env:WT_LINE}"], { env: { ...process.env, WT_LINE: `"${program}" -r "${file}"` }, stdio: "ignore", windowsHide: true });
 }
 const readJson = (f: string) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
@@ -165,7 +165,7 @@ on("POST", "/cases/:id/take-in", async (x) => {
   for (const i of c.items) if (i.status === "expected") void c.receiveFile(i, path.join(c.info.deliveryFolder, path.basename(i.fileName)), x.role);
   return { ok: true };
 });
-on("POST", "/cases/:id/show-folder", async (x) => { const c = await openCase(x.p[0]); if (c.info.deliveryFolder) spawn("explorer.exe", [c.info.deliveryFolder], { detached: true, stdio: "ignore" }).unref(); return { ok: true }; });
+on("POST", "/cases/:id/show-folder", async (x) => { const c = await openCase(x.p[0]); if (c.info.deliveryFolder) spawn(process.platform === "win32" ? "explorer.exe" : process.platform === "darwin" ? "open" : "xdg-open", [c.info.deliveryFolder], { detached: true, stdio: "ignore" }).unref(); return { ok: true }; });
 on("GET", "/cases/:id/captures", async (x) => compareAll(await openCase(x.p[0])));
 on("GET", "/cases/:id/captures/:a/:b", async (x) => comparePair(await openCase(x.p[0]), x.p[1], x.p[2]));
 on("POST", "/cases/:id/align", async (x) => ({ changed: alignClocks(await openCase(x.p[0]), str((await x.body()).reference, 4), x.role) }));
@@ -391,6 +391,7 @@ server.listen(PORT, "127.0.0.1", () => {
     // A window of its own, without the browser's bars. Only there do Ctrl+N, Ctrl+T and Ctrl+W reach the page.
     const edge = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles].map((d) => path.join(d ?? "", "Microsoft", "Edge", "Application", "msedge.exe")).find((f) => fs.existsSync(f));
     if (edge) spawn(edge, [`--app=http://127.0.0.1:${PORT}/`, "--window-size=1600,1000"], { detached: true, stdio: "ignore" }).unref();
+    else if (process.platform !== "win32") spawn(process.platform === "darwin" ? "open" : "xdg-open", [`http://127.0.0.1:${PORT}/`], { detached: true, stdio: "ignore" }).unref();
     else spawnSync("cmd", ["/c", "start", "", `http://127.0.0.1:${PORT}/`], { windowsHide: true });
   }
 });

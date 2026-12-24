@@ -17,6 +17,7 @@ import os
 import random
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import wave
@@ -545,7 +546,7 @@ class Case:
 
 
 def speech(texts, seconds):
-    """Computer speech from Windows, as 8 kHz mu-law. Falls back to tones on other systems."""
+    """Computer speech from Windows or macOS, as 8 kHz mu-law. Falls back to tones on other systems."""
     out = []
     for i, text in enumerate(texts):
         rate, samples = 8000, None
@@ -555,7 +556,10 @@ def speech(texts, seconds):
             command = ("Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
                        "$f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(8000,'Sixteen','Mono'); "
                        f"$s.Rate = -2; $s.SetOutputToWaveFile('{path}', $f); $s.Speak('{text}'); $s.Dispose()")
-            subprocess.run(["powershell", "-NoProfile", "-Command", command], check=True, capture_output=True, timeout=90)
+            if sys.platform == "darwin":
+                subprocess.run(["say", "-o", path, "--data-format=LEI16@8000", text], check=True, capture_output=True, timeout=90)
+            else:
+                subprocess.run(["powershell", "-NoProfile", "-Command", command], check=True, capture_output=True, timeout=90)
             with wave.open(path) as w:
                 samples = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
         except (OSError, subprocess.SubprocessError):

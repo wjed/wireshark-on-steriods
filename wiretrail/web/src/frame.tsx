@@ -58,3 +58,13 @@ export function usePull() {
   const [at, set] = useState({ x: 0, y: 0 });
   return { style: at.x || at.y ? { transform: `translate(${at.x}px,${at.y}px)` } : undefined, onPointerDown: (e: Press) => { if (e.button || onControl(e)) return; const s = at, b = (e.currentTarget as HTMLElement).getBoundingClientRect(); follow(e, (dx, dy) => set({ x: s.x + Math.max(110 - b.right, Math.min(innerWidth - 90 - b.left, dx)), y: s.y + Math.max(-b.top, Math.min(innerHeight - 40 - b.top, dy)) })); } };
 }
+
+/** Rows to move for a turn of the wheel. A touchpad sends many small steps: they are added up until they make a row. */
+export function wheelRows(e: { deltaY: number; deltaMode: number }, rest: { current: number }): number {
+  const px = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 600 : e.deltaY;
+  if (Math.sign(px) !== Math.sign(rest.current)) rest.current = 0;
+  rest.current += px;
+  const n = Math.trunc(rest.current / 33);
+  rest.current -= n * 33;
+  return n;
+}

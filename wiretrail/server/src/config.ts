@@ -23,7 +23,7 @@ export const PORT = Number(process.env.WIRETRAIL_PORT ?? 4780);
 export const CORES = Number(process.env.WIRETRAIL_CORES) || Math.max(1, Math.min(16, Math.floor(os.cpus().length / (os.cpus().length > 8 ? 2 : 1))));
 
 function findEngine() {
-  const guesses = [process.env.WIRETRAIL_ENGINE, path.join(ROOT, "engine"), "C:\\Program Files\\Wireshark", "/usr/bin", "/usr/local/bin"];
+  const guesses = [process.env.WIRETRAIL_ENGINE, path.join(ROOT, "engine"), path.join(ROOT, "engine", "MacOS"), "C:\\Program Files\\Wireshark", "/Applications/Wireshark.app/Contents/MacOS", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"];
   const exe = process.platform === "win32" ? "tshark.exe" : "tshark";
   for (const g of guesses) if (g && fs.existsSync(path.join(g, exe))) return g;
   return "";
@@ -33,7 +33,7 @@ const ext = process.platform === "win32" ? ".exe" : "";
 export const tool = (name: string) => path.join(ENGINE, name + ext);
 
 /** Wireshark's own window, if it is installed. The engine that comes with the program does not include it. */
-export const WIRESHARK = [path.join(ENGINE, `Wireshark${ext}`), "C:\\Program Files\\Wireshark\\Wireshark.exe", "/usr/bin/wireshark"].find((f) => fs.existsSync(f)) ?? "";
+export const WIRESHARK = [path.join(ENGINE, `Wireshark${ext}`), "C:\\Program Files\\Wireshark\\Wireshark.exe", "/Applications/Wireshark.app/Contents/MacOS/Wireshark", "/usr/bin/wireshark"].find((f) => fs.existsSync(f)) ?? "";
 
 /** A Wireshark profile of our own, so that a person's own settings never change a result. */
 export const PROFILE = path.join(DATA, "engine-profile");

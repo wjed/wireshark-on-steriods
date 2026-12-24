@@ -24,7 +24,7 @@ fs.mkdirSync(path.join(out, "runtime"));
 fs.copyFileSync(process.execPath, path.join(out, "runtime", "node.exe"));
 
 // The licenses of everything that is inside.
-const lic = path.join(out, "licenses"), web = ["react", "react-dom", "scheduler", "echarts", "zrender", "graphology", "graphology-layout-forceatlas2", "graphology-utils", "three", "@fontsource/rajdhani", "@fontsource/ibm-plex-mono", "@fontsource-variable/inter"];
+const lic = path.join(out, "licenses"), web = ["react", "react-dom", "scheduler", "driver.js", "echarts", "zrender", "graphology", "graphology-layout-forceatlas2", "graphology-utils", "three", "@fontsource/rajdhani", "@fontsource/ibm-plex-mono", "@fontsource-variable/inter"];
 fs.mkdirSync(lic);
 fs.copyFileSync(path.join(root, "..", "COPYING"), path.join(out, "COPYING"));
 for (const m of [...web, "@duckdb/node-api", "@duckdb/node-bindings", "@duckdb/node-bindings-win32-x64", "detect-libc"]) {

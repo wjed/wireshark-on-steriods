@@ -1,5 +1,6 @@
 // Packets: Wireshark's main window over the whole case. List, tree, bytes, and the same habits.
 // SPDX-License-Identifier: GPL-2.0-or-later
+import { wheelRows } from "../frame.tsx";
 import { css } from "../theme.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { both, download, get, num, pk, qs, send, text, useRoute, useShared, utc } from "../api.ts";
@@ -45,7 +46,10 @@ export function Explore({ onOpen }: { onOpen: (files?: File[]) => void }) {
   const [bar, setBar] = useState<"" | "find" | "go">(""), [find, setFind] = useState({ how: "text", value: "" }), [goTo, setGoTo] = useState({ item: "", num: "" }), [marks, setMarks] = useState<Set<string>>(new Set()), [refs, setRefs] = useState<Map<string, number>>(new Map()), [tints, setTints] = useState<Map<number, number>>(new Map()), [map, setMap] = useState<(string | null)[]>([]);
   const inTree = useRef(false);                                    // whether the details or the list were used last
   const past = useRef<string[]>([]), at = useRef(-1), jumping = useRef(false);
-  const total = info?.total ?? 0, maxTop = Math.max(0, total - rows + 1), sq = { sort: sort.by === "time" && !sort.down ? undefined : sort.by, down: sort.down ? 1 : undefined };
+  // Nothing on screen goes away before what replaces it is there. While a page of rows or the next packet is on its way, the last complete picture stays.
+  const turn = useRef(0), drawn = useRef<React.ReactNode[]>([]), before = useRef({ total: 0, info: null as any }), pane = useRef<Row | undefined>(undefined), finding = useRef(false), [slow, setSlow] = useState(false), [tick, setTick] = useState(0);
+  if (info) before.current = { total: info.total ?? 0, info };
+  const total = info ? info.total ?? 0 : before.current.total, maxTop = Math.max(0, total - rows + 1), sq = { sort: sort.by === "time" && !sort.down ? undefined : sort.by, down: sort.down ? 1 : undefined };
 
   // Pages of rows ----------------------------------------------------------------------------------
   const loadPage = useCallback(async (page: number) => {
@@ -56,8 +60,8 @@ export function Explore({ onOpen }: { onOpen: (files?: File[]) => void }) {
       const r = await get(`/cases/${caseId}/packets?${qs({ filter, offset: page * PAGE, limit: PAGE, cols: colKey, ...sq })}`);
       if (v !== version.current) return;
       pages.current.set(page, r);
-      if (pages.current.size > 60) pages.current.delete(pages.current.keys().next().value!);
-      setInfo((i: any) => i ?? r); setError(""); redraw((x) => x + 1);
+      if (pages.current.size > 80) pages.current.delete(pages.current.keys().next().value!);
+      setInfo((i: any) => i ?? r); setError(""); setTick((x) => x + 1);
     } catch (e) { if (v === version.current) { setError((e as Error).message); setInfo({ total: 0, ms: 0, failed: true }); } } finally { if (v === version.current) loading.current.delete(page); }
   }, [caseId, filter, colKey, sort]);
   const jump = async (item: string, n: number, quiet = false) => {
@@ -71,26 +75,45 @@ export function Explore({ onOpen }: { onOpen: (files?: File[]) => void }) {
   useEffect(() => {
     if (!ready.length) return;
     const keep = last.current;                                     // Wireshark keeps the selected packet when the filter changes
-    version.current++; pages.current.clear(); loading.current.clear(); setInfo(null); setTop(0); setSel(-1); setError(""); setMap([]);
+    version.current++; pages.current.clear(); loading.current.clear(); setInfo(null); setTop(0); setSel(-1); setError(""); if (!prefs.minimap) setMap([]);
     void loadPage(0);
     const [, letter, n] = /^([A-Z]\d*)-(\d+)$/.exec(want || keep) ?? [];
     // A filter made here may hide the very packet it was made from. That needs no message.
-    if (letter) void jump(letter, +n, !want || own.current).catch(() => {});
+    const v = version.current, had = !!pane.current;
+    finding.current = !!letter;
+    // If the new filter hides the packet, the first one takes its place, so that the lower half does not close.
+    if (letter) void jump(letter, +n, !want || own.current).catch(() => false).then((ok) => { if (v !== version.current) return; finding.current = false; if (!ok && had) setSel(0); setTick((x) => x + 1); });
     own.current = false;
-    const v = version.current;
     if (prefs.minimap) get(`/cases/${caseId}/minimap?${qs({ filter, ...sq })}`).then((m) => { if (v === version.current) setMap(m.rules); }, () => {});
   }, [filter, want, caseId, stamp, colKey, sort, prefs.minimap]);
-  useEffect(() => { for (let p = Math.floor(top / PAGE); p <= Math.floor((top + rows) / PAGE); p++) if (p * PAGE < Math.max(total, 1) && ready.length) void loadPage(p); }, [top, rows, total, loadPage]);
-  useEffect(() => { const el = list.current; if (!el) return; const o = new ResizeObserver(() => { if (el.clientHeight) setRows(Math.floor((el.clientHeight - 25) / ROW) + 1); }); o.observe(el); return () => o.disconnect(); }, [ROW, !ready.length]);
-  const rowAt = (i: number) => pages.current.get(Math.floor(i / PAGE))?.rows[i % PAGE], row = sel >= 0 ? rowAt(sel) : undefined, key = row ? `${row.item}-${row.num}` : "";
-  const above = (i: number) => (i % PAGE ? rowAt(i - 1)?.t : pages.current.get(i / PAGE)?.before) ?? null;
+  const from = useRef(0);
   useEffect(() => {
-    if (!row) { setDetail(null); return; }
+    if (!ready.length) return;
+    const first = Math.floor(top / PAGE), end = Math.floor((top + rows) / PAGE), way = top >= from.current ? 1 : -1, there = (p: number) => p >= 0 && p * PAGE < Math.max(total, 1);
+    from.current = top;
+    for (let p = first; p <= end; p++) { if (!there(p)) continue; const have = pages.current.get(p); if (have) { pages.current.delete(p); pages.current.set(p, have); } else if (loading.current.size < 6) void loadPage(p); }
+    // What comes next is fetched before it is needed.
+    if (info) for (const p of way > 0 ? [end + 1, end + 2, end + 3, first - 1] : [first - 1, first - 2, first - 3, end + 1]) if (there(p) && loading.current.size < 4) void loadPage(p);
+  }, [top, rows, total, loadPage, tick]);
+  useEffect(() => { if (info && top > maxTop) setTop(maxTop); }, [info, top, maxTop]);
+  useEffect(() => { if (info) { setSlow(false); return; } const t = setTimeout(() => setSlow(true), 400); return () => clearTimeout(t); }, [info]);
+  useEffect(() => { const el = list.current; if (!el) return; const o = new ResizeObserver(() => { if (el.clientHeight) setRows(Math.floor((el.clientHeight - 25) / ROW) + 1); }); o.observe(el); return () => o.disconnect(); }, [ROW, !ready.length]);
+  const rowAt = (i: number) => pages.current.get(Math.floor(i / PAGE))?.rows[i % PAGE], own1 = sel >= 0 ? rowAt(sel) : undefined, row = own1 ?? ((sel >= 0 && !(info && !total)) || finding.current ? pane.current : undefined), key = row ? `${row.item}-${row.num}` : "";
+  const above = (i: number) => (i % PAGE ? rowAt(i - 1)?.t : pages.current.get(i / PAGE)?.before) ?? null;
+  pane.current = row;
+  // One question at a time, and after it the newest one. The words, the fields and the bytes change together.
+  const asking = useRef(false), next = useRef<Row | null>(null);
+  const ask = async () => {
+    if (asking.current) return;
+    asking.current = true;
+    try { while (next.current) { const r = next.current; next.current = null; try { const d = await get(`/cases/${caseId}/packet/${r.item}/${r.num}`); if (pane.current) { setDetail({ ...d, row: r }); setDerror(""); } } catch (e) { if (!next.current && pane.current?.num === r.num) { setDerror((e as Error).message); setDetail(null); } } } } finally { asking.current = false; }
+  };
+  useEffect(() => {
+    if (!row) { next.current = null; setDetail(null); return; }
     last.current = key;
     if (!jumping.current && past.current[at.current] !== key) { past.current = [...past.current.slice(0, at.current + 1), key].slice(-200); at.current = past.current.length - 1; }
     jumping.current = false;
-    const stop = new AbortController(), t = setTimeout(() => get(`/cases/${caseId}/packet/${row.item}/${row.num}`, stop.signal).then((d) => { setDetail(d); setDerror(""); }, (e) => { if (!stop.signal.aborted) { setDerror(e.message); setDetail(null); } }), 25);
-    return () => { clearTimeout(t); stop.abort(); };
+    next.current = row; void ask();
   }, [key]);
 
   // Moving -----------------------------------------------------------------------------------------
@@ -208,10 +231,15 @@ export function Explore({ onOpen }: { onOpen: (files?: File[]) => void }) {
       default: return r.x?.[cols.indexOf(c)] ?? "";
     }
   };
+  const full = !!info && visible.every((i) => rowAt(i));
+  if (full) drawn.current = visible.map((i) => { const r = rowAt(i)!; return <div key={i} role="row" aria-selected={i === sel} className={`prow ${i === sel ? "sel" : ""}`} style={{ gridTemplateColumns: template, ...paint(r) }} onDoubleClick={() => run("view.window")} onContextMenu={context}>{columns.map((c) => <span key={c} className={c === "rel" ? `rel ${relation(r)}` : `${["no", "len"].includes(c) ? "r" : ""} ${i === sel && c === cell && !subject ? "cell" : ""}`} title={c === "info" ? r.info : c === "src" ? `${r.sn}\n${r.src}` : c === "dst" ? `${r.dn}\n${r.dst}` : undefined} onMouseDown={(e) => press(e, i, c === "rel" ? "no" : c)}>{value(r, c, i)}</span>)}</div>; });
   const resize = (e: React.PointerEvent) => { const box = (e.currentTarget as HTMLElement).parentElement!.getBoundingClientRect(), mv = (x: PointerEvent) => pref({ split: Math.max(15, Math.min(85, ((x.clientY - box.top) / box.height) * 100)) }); addEventListener("pointermove", mv); addEventListener("pointerup", () => removeEventListener("pointermove", mv), { once: true }); e.preventDefault(); };
   const worst = useMemo(() => { let w = 0; for (const p of pages.current.values()) for (const r of p.rows) for (const l of (r.lv ?? "").split("\x1f")) w = Math.max(w, +l); return w; }, [info, top]);
   const trouble = data.phase === "idle" ? clockTrouble(data) : null, quiet = sessionStorage.getItem(`clocks/${caseId}`) === stamp;
+  const told = info ?? (slow ? null : before.current.info);
   const captured = ready.reduce((a: number, i: any) => a + i.split.kept, 0);
+
+  const lower = useMemo(() => <Detail docked words={prefs.plain && detail?.row ? plain(detail.row) : ""} onAlert={(id) => go("alerts", { alert: id })} onSeen={(item, n) => { void jump(item, n, true).then((ok) => { if (!ok) apply("", `${item}-${n}`); }); }} d={detail} title="Packet details" error={derror} bytes={prefs.bytes} treeWidth={prefs.tree} onTreeWidth={(w) => pref({ tree: w })} onSubject={(s, again) => { if (again && !inTree.current) return; inTree.current = !!s; setSubject(s); }} onMenu={(e) => context(e, true)} onJump={(n) => { void jump(row!.item, n, true).then((ok) => { if (!ok) apply(`wr.conv == ${row!.conv}`, `${row!.item}-${n}`); }); }} reload={async () => setDetail({ ...(await get(`/cases/${caseId}/packet/${row!.item}/${row!.num}?whole=1`)), row })} />, [detail, derror, key, prefs, filter, rows, sort, caseId]);
 
   // Split but not decoded yet: the list is there already, page by page.
   if (!ready.length && live && (live.phase === "decode" || live.phase === "store") && data.phase !== "idle") return <div className="explore"><Early paint={theme() !== "wireshark" ? midnight : undefined} live={live} onSelect={(k) => { last.current = k; }} /></div>;
@@ -222,13 +250,13 @@ export function Explore({ onOpen }: { onOpen: (files?: File[]) => void }) {
     {bar === "find" && <form className="findbar" onSubmit={(e) => { e.preventDefault(); void Promise.resolve(findNow(false)).catch((x) => say(x.message, true)); }}><select aria-label="Search for" value={find.how} onChange={(e) => setFind({ ...find, how: e.target.value })}><option value="text">String in packet list</option><option value="bytes">String in packet bytes</option><option value="filter">Display filter</option><option value="hex">Hex value</option></select><input autoFocus aria-label="Find" value={find.value} onChange={(e) => setFind({ ...find, value: e.target.value })} onKeyDown={(e) => { if (e.key === "Escape") { setBar(""); list.current?.focus(); } }} /><button className="btn small main">Find</button><button type="button" className="btn small" onClick={() => findNow(true)}>Previous</button><button type="button" className="btn small quiet" onClick={() => setBar("")}>Cancel</button></form>}
     {bar === "go" && <form className="findbar" onSubmit={(e) => { e.preventDefault(); const n = +goTo.num; if (n) void jump(goTo.item, n).then((ok) => { if (ok) { setBar(""); list.current?.focus(); } }, (x) => say(x.message, true)); }}>{many && <select aria-label="Item" value={goTo.item} onChange={(e) => setGoTo({ ...goTo, item: e.target.value })}>{ready.map((i: any) => <option key={i.letter} value={i.letter}>Item {i.letter}</option>)}</select>}<label>Packet <input autoFocus inputMode="numeric" value={goTo.num} style={{ width: 140 }} onChange={(e) => setGoTo({ ...goTo, num: e.target.value.replace(/\D/g, "") })} onKeyDown={(e) => { if (e.key === "Escape") setBar(""); }} /></label><button className="btn small main">Go to packet</button><button type="button" className="btn small quiet" onClick={() => setBar("")}>Cancel</button></form>}
     {trouble && !quiet && <div className="earlybar" role="status"><span className="grow">The clocks of these captures disagree. Item {trouble[0]} is <b>{apart(trouble[2])} {trouble[2] > 0 ? "ahead of" : "behind"}</b> item {trouble[1]}, so the list is not in the true order.</span><button className="btn small main" onClick={() => go("captures")}>Compare and line up</button><button className="btn small quiet" onClick={() => { sessionStorage.setItem(`clocks/${caseId}`, stamp); redraw((x) => x + 1); }}>Not now</button></div>}
-    <div className="panes"><div className="plist" ref={list} tabIndex={0} role="grid" aria-label="Packet list" aria-rowcount={total} onKeyDown={keys} style={{ height: prefs.details && row ? `${prefs.split}%` : "100%", fontSize: font, ["--row" as any]: `${ROW}px` }} onWheel={(e) => { if (e.ctrlKey) return; setTop((t) => Math.max(0, Math.min(maxTop, t + Math.sign(e.deltaY) * Math.max(1, Math.round(Math.abs(e.deltaY) / 33))))); }}>
+    <div className="panes"><div className="plist" ref={list} tabIndex={0} role="grid" aria-label="Packet list" aria-rowcount={total} onKeyDown={keys} style={{ height: prefs.details && row ? `${prefs.split}%` : "100%", fontSize: font, ["--row" as any]: `${ROW}px` }} onWheel={(e) => { if (e.ctrlKey) return; const n = wheelRows(e, turn); if (n) setTop((t) => Math.max(0, Math.min(maxTop, t + n))); }}>
       <div className="phead" style={{ gridTemplateColumns: template }} role="row">{columns.map((c) => <span key={c} role="columnheader" aria-sort={sort.by === c ? (sort.down ? "descending" : "ascending") : undefined} className={["no", "len"].includes(c) ? "r" : ""} title={cols.includes(c) ? c : undefined} onContextMenu={(e) => headMenu(e, c)} onClick={() => { if (c !== "rel") setSort((s) => (s.by === c ? (s.down ? { by: "time", down: false } : { by: c, down: true }) : { by: c, down: false })); }}>{c === "time" ? ({ date: "Time (UTC)", day: "Time (UTC)", local: `Time (${zone()})`, localday: `Time (${zone()})` } as Record<string, string>)[time] ?? "Time" : HEAD[c] ?? c}{sort.by === c && !(c === "time" && !sort.down) ? (sort.down ? " \u25BE" : " \u25B4") : ""}{c !== "info" && c !== "rel" && <i className="edge" onClick={(e) => e.stopPropagation()} onPointerDown={widen(c)} />}</span>)}</div>
-      {error ? <div className="error" style={{ margin: 12 }}>{error}</div> : info && !total ? <Empty>No packets match this filter.</Empty> : visible.map((i) => { const r = rowAt(i); if (!r) return <div key={i} className="prow" style={{ gridTemplateColumns: template }} />; return <div key={i} role="row" aria-selected={i === sel} className={`prow ${i === sel ? "sel" : ""}`} style={{ gridTemplateColumns: template, ...paint(r) }} onDoubleClick={() => run("view.window")} onContextMenu={context}>{columns.map((c) => <span key={c} className={c === "rel" ? `rel ${relation(r)}` : `${["no", "len"].includes(c) ? "r" : ""} ${i === sel && c === cell && !subject ? "cell" : ""}`} title={c === "info" ? r.info : c === "src" ? `${r.sn}\n${r.src}` : c === "dst" ? `${r.dn}\n${r.dst}` : undefined} onMouseDown={(e) => press(e, i, c === "rel" ? "no" : c)}>{value(r, c, i)}</span>)}</div>; })}
+      {error ? <div className="error" style={{ margin: 12 }}>{error}</div> : info && !total ? <Empty>No packets match this filter.</Empty> : <div className={`rows ${full ? "" : "old"} ${!full && slow ? "waiting" : ""}`}>{drawn.current}</div>}
       <Track map={prefs.minimap && prefs.colors ? map : []} palette={palette} onPointerDown={drag} top={maxTop ? (top / maxTop) * (100 - thumb) : 0} thumb={thumb} /></div>
-      {prefs.details && row && <><i className="hsplit" onPointerDown={resize} /><div className="lowerbox" style={{ fontSize: font }}><Detail docked words={prefs.plain ? plain(row) : ""} onAlert={(id) => go("alerts", { alert: id })} onSeen={(item, n) => { void jump(item, n, true).then((ok) => { if (!ok) apply("", `${item}-${n}`); }); }} d={detail} title="Packet details" error={derror} bytes={prefs.bytes} treeWidth={prefs.tree} onTreeWidth={(w) => pref({ tree: w })} onSubject={(s, again) => { if (again && !inTree.current) return; inTree.current = !!s; setSubject(s); }} onMenu={(e) => context(e, true)} onJump={(n) => { void jump(row.item, n, true).then((ok) => { if (!ok) apply(`wr.conv == ${row.conv}`, `${row.item}-${n}`); }); }} reload={async () => setDetail(await get(`/cases/${caseId}/packet/${row.item}/${row.num}?whole=1`))} /></div></>}</div>
+      {prefs.details && row && <><i className="hsplit" onPointerDown={resize} /><div className="lowerbox" style={{ fontSize: font }}>{lower}</div></>}</div>
     <div className="status" role="status"><button className={`led l${worst >> 20}`} title="Expert information. Click to open." onClick={() => run("stats.expert")}><Icon name="led" /></button><button className="led" title="Capture file properties" onClick={() => run("stats.properties")}><Icon name="file" /></button><span className="grow ell">{subject ? <><b>{subject.text.length > 110 ? subject.text.slice(0, 110) + "\u2026" : subject.text}</b>{subject.field && <span className="dim mono"> ({subject.field}){subject.bytes ? `, ${subject.bytes.length} byte${subject.bytes.length === 1 ? "" : "s"}` : ""}</span>}</> : row ? <span className="dim">Item {row.item}, packet {num(row.num)}{row.rule ? `. Coloring rule: ${row.rule}` : ""}</span> : <span className="dim">{ready.map((i: any) => i.fileName).slice(0, 3).join(", ")}{ready.length > 3 ? ` and ${ready.length - 3} more` : ""}</span>}</span>
-      <span>Packets: {num(captured)} {"\u00B7"} Displayed: {info && !info.failed ? <>{num(total)} ({captured ? ((total / captured) * 100).toFixed(1) : 0}%)</> : "\u2026"}{marks.size ? ` \u00B7 Marked: ${marks.size}` : ""}</span><span className="dim nowrap">{info?.failed ? "" : info ? `${info.ms < 10 ? info.ms.toFixed(1) : Math.round(info.ms)} ms, ${info.by === "both" ? "database and engine" : info.by}` : "Searching. The engine may be reading every part."}</span><button className="profile" title="Choose how the window looks" onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); setMenu({ x: b.left, y: b.top - 82, items: THEMES.map(([k, l]): Entry => [`theme.${k}`, l]) }); }}>Theme: {THEMES.find(([k]) => k === theme())![1]}</button></div>
+      <span>Packets: {num(captured)} {"\u00B7"} Displayed: {told && !told.failed ? <>{num(total)} ({captured ? ((total / captured) * 100).toFixed(1) : 0}%)</> : "\u2026"}{marks.size ? ` \u00B7 Marked: ${marks.size}` : ""}</span><span className="dim nowrap">{told?.failed ? "" : told ? `${told.ms < 10 ? told.ms.toFixed(1) : Math.round(told.ms)} ms, ${told.by === "both" ? "database and engine" : told.by}` : "Searching. The engine may be reading every part."}</span><button className="profile" title="Choose how the window looks" onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); setMenu({ x: b.left, y: b.top - 82, items: THEMES.map(([k, l]): Entry => [`theme.${k}`, l]) }); }}>Theme: {THEMES.find(([k]) => k === theme())![1]}</button></div>
     {menu && <ContextMenu at={menu} entries={menu.items} close={() => setMenu(null)} />}{pin && <PinDialog what={pin} onClose={() => { setPin(null); list.current?.focus(); }} />}{saving && <SaveView filter={filter} screen="explore" onClose={() => setSaving(false)} />}</div>;
 }
 void itemColor;

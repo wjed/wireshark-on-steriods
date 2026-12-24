@@ -175,8 +175,18 @@ static void offerFile() {
     view->PostWebMessageAsJson((L"{\"open\":" + jsonText(toOpen) + L"}").c_str());
     toOpen.clear();
 }
+/** What shows where the page has not been drawn yet: at the start, and at the edges while the window grows. */
+static unsigned backdrop = 0xf0f0f0;
+static bool nightLook = false;
+static void setBackdrop() {
+    ComPtr<ICoreWebView2Controller2> c2;
+    if (controller && SUCCEEDED(controller.As(&c2))) c2->put_DefaultBackgroundColor({255, (BYTE)(backdrop >> 16), (BYTE)(backdrop >> 8), (BYTE)backdrop});
+}
 /** Colors of the title bar, given as 0xRRGGBB. */
 static void paintBar(unsigned bg, unsigned fg, bool night) {
+    backdrop = night ? bg : 0xf0f0f0;
+    nightLook = night;
+    setBackdrop();
     auto ref = [](unsigned c) { return RGB(c >> 16 & 255, c >> 8 & 255, c & 255); };
     BOOL dark = night;
     COLORREF b = ref(bg), f = ref(fg);
@@ -189,15 +199,14 @@ static void fit() { if (controller) { RECT r; GetClientRect(window, &r); control
 
 static void createView() {
     auto options = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
-    options->put_AdditionalBrowserArguments(L"--disable-background-networking --no-first-run");
+    options->put_AdditionalBrowserArguments(L"--disable-background-networking --no-first-run --disable-features=ElasticOverscroll,msEdgeElasticOverscroll");
     HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, (own / L"window").c_str(), options.Get(), Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([](HRESULT, ICoreWebView2Environment* e) -> HRESULT {
         if (!e) { MessageBoxW(window, L"Microsoft Edge WebView2 could not be started.", NAME, MB_ICONERROR); PostQuitMessage(1); return S_OK; }
         e->CreateCoreWebView2Controller(window, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([](HRESULT, ICoreWebView2Controller* c) -> HRESULT {
             if (!c) { PostQuitMessage(1); return S_OK; }
             controller = c;
             controller->get_CoreWebView2(&view);
-            ComPtr<ICoreWebView2Controller2> c2;
-            if (SUCCEEDED(controller.As(&c2))) c2->put_DefaultBackgroundColor({255, 0xf0, 0xf0, 0xf0});
+            setBackdrop();
             ComPtr<ICoreWebView2Settings> s;
             view->get_Settings(&s);
             s->put_AreDevToolsEnabled(env(L"WIRETRAIL_DEVTOOLS").empty() ? FALSE : TRUE);
@@ -206,6 +215,11 @@ static void createView() {
             // Ctrl+F, Ctrl+N, Ctrl+R and the rest belong to the app, as they do in Wireshark.
             ComPtr<ICoreWebView2Settings3> s3;
             if (SUCCEEDED(s.As(&s3))) s3->put_AreBrowserAcceleratorKeysEnabled(FALSE);
+            // Two fingers scroll the list. They neither leave the page nor enlarge it.
+            ComPtr<ICoreWebView2Settings5> s5;
+            if (SUCCEEDED(s.As(&s5))) s5->put_IsPinchZoomEnabled(FALSE);
+            ComPtr<ICoreWebView2Settings6> s6;
+            if (SUCCEEDED(s.As(&s6))) s6->put_IsSwipeNavigationEnabled(FALSE);
             // This window shows its own service and nothing else.
             view->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* a) -> HRESULT {
                 LPWSTR u = nullptr;
@@ -242,7 +256,7 @@ static void createView() {
                 if (SUCCEEDED(a->TryGetWebMessageAsString(&m)) && m) {
                     if (!wcscmp(m, L"ready")) { shown = true; offerFile(); }
                     unsigned bg, fg, night;
-                    if (swscanf_s(m, L"bar:%6x:%6x:%u", &bg, &fg, &night) == 3) paintBar(bg, fg, night != 0);
+                    if (swscanf_s(m, L"bar:%6x:%6x:%u", &bg, &fg, &night) == 3) { paintBar(bg, fg, night != 0); std::wofstream(own / L"look.txt") << m; }
                     if (!wcscmp(m, L"quit")) PostMessageW(window, WM_CLOSE, 0, 0);
                 }
                 CoTaskMemFree(m);
@@ -286,13 +300,14 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_SERVICE_READY: ready = true; navigate(); return 0;
     case WM_SERVICE_GONE: serviceGone(w != 0); return 0;
+    case WM_ERASEBKGND: { RECT r; GetClientRect(h, &r); HBRUSH b = CreateSolidBrush(RGB(backdrop >> 16 & 255, backdrop >> 8 & 255, backdrop & 255)); FillRect((HDC)w, &r, b); DeleteObject(b); return 1; }
     case WM_PAINT: {                          // what shows for the second before the page is there
         PAINTSTRUCT p;
         HDC dc = BeginPaint(h, &p);
         RECT r;
         GetClientRect(h, &r);
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(70, 70, 70));
+        SetTextColor(dc, nightLook ? RGB(200, 200, 200) : RGB(70, 70, 70));
         HFONT f = CreateFontW(-MulDiv(15, GetDpiForWindow(h), 72), 0, 0, 0, FW_NORMAL, 0, 0, 0, 0, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         auto old = SelectObject(dc, f);
         DrawTextW(dc, L"Starting " APP_NAME L"...", -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -354,7 +369,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     RegisterClassExW(&c);
     UINT dpi = GetDpiForSystem();
     window = CreateWindowExW(0, CLASS, NAME, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(1600, dpi, 96), MulDiv(980, dpi, 96), nullptr, nullptr, instance, nullptr);
-    paintBar(0xffffff, 0x000000, false);          // the page says what it should be as soon as it is there
+    {                                             // as it looked the last time, until the page says what it should be
+        std::wifstream f(own / L"look.txt");
+        std::wstring line;
+        unsigned bg = 0xffffff, fg = 0, night = 0;
+        if (std::getline(f, line)) swscanf_s(line.c_str(), L"bar:%6x:%6x:%u", &bg, &fg, &night);
+        paintBar(bg, fg, night != 0);
+    }
     WINDOWPLACEMENT p{};
     std::ifstream saved(own / L"window.dat", std::ios::binary);
     if (saved.read((char*)&p, sizeof p) && p.length == sizeof p && MonitorFromRect(&p.rcNormalPosition, MONITOR_DEFAULTTONULL)) {

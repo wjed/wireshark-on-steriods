@@ -26,11 +26,12 @@ class MemoryWatch {
     try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* it already ended */ }
     this.watched.set(child.pid, { child, why });
     child.once("exit", () => { this.watched.delete(child.pid!); if (!this.watched.size) this.stop(); });
-    if (process.platform === "win32" && !this.helper) this.start();
+    if (!this.helper) this.start();
   }
   private start() {
     const script = "while($true){Get-Process tshark,sharkd -ErrorAction SilentlyContinue|ForEach-Object{\"$($_.Id) $($_.PrivateMemorySize64)\"};Start-Sleep -Milliseconds 1500}";
-    const h = spawn("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    const h = process.platform === "win32" ? spawn("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true })
+      : spawn("/bin/sh", ["-c", "while kill -0 $PPID 2>/dev/null; do ps -axo pid=,rss=,comm= | awk '/(tshark|sharkd)$/ {printf \"%d %.0f\\n\", $1, $2*1024}'; sleep 2; done"], { stdio: ["ignore", "pipe", "ignore"] });
     this.helper = h;
     h.on("error", () => { this.helper = null; });
     h.on("exit", () => { if (this.helper === h) this.helper = null; });
@@ -285,7 +286,7 @@ class Sharkd {
   }
   kill() { this.child.kill(); }
   /** Memory in use, in bytes. */
-  memory() { const r = spawnSync("powershell", ["-NoProfile", "-Command", `(Get-Process -Id ${this.child.pid}).PrivateMemorySize64`], { encoding: "utf8", windowsHide: true }); return Number(r.stdout) || 0; }
+  memory() { if (process.platform !== "win32") return Number(spawnSync("ps", ["-o", "rss=", "-p", String(this.child.pid)], { encoding: "utf8" }).stdout) * 1024 || 0; const r = spawnSync("powershell", ["-NoProfile", "-Command", `(Get-Process -Id ${this.child.pid}).PrivateMemorySize64`], { encoding: "utf8", windowsHide: true }); return Number(r.stdout) || 0; }
   quit() { return new Promise<void>((r) => { if (this.dead) return r(); this.child.once("exit", () => r()); this.child.kill(); }); }
 }
 

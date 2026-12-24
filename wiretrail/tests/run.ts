@@ -36,7 +36,7 @@ const [what = "unit", arg = "1/1"] = process.argv.slice(2);
 if (what === "unit") { await unitTests(); await flowTests(); }
 else if (what === "case") {
   const folder = path.join(DATA, "demo", "test");
-  if (!fs.existsSync(path.join(folder, "case.json"))) spawnSync("python", [path.join(ROOT, "generator", "generate.py"), "--case", "copper-lantern", "--scale", "0.02", "--out", folder], { stdio: "inherit" });
+  if (!fs.existsSync(path.join(folder, "case.json"))) spawnSync(process.platform === "win32" ? "python" : "python3", [path.join(ROOT, "generator", "generate.py"), "--case", "copper-lantern", "--scale", "0.02", "--out", folder], { stdio: "inherit" });
   spawnSync(process.execPath, ["--no-warnings", path.join(ROOT, "dist", "cli.mjs"), "demo", folder, "test-case"], { stdio: ["ignore", "ignore", "inherit"] });
   await caseTests("test-case", path.join(folder, "truth.json"), false);
   await sharkd.forget("");
@@ -53,7 +53,7 @@ else if (what === "leads") { const c = await Case.open(arg); await leadTests(c, 
 else if (what === "transform") { const c = await Case.open(arg); await transformTests(c); await sharkd.forget(""); c.close(); }
 else if (what === "heist") {
   const folder = path.join(DATA, "demo", "heist-small");
-  spawnSync("python", [path.join(ROOT, "generator", "generate.py"), "--case", "amber-heron", "--scale", "0", "--out", folder], { stdio: ["ignore", "ignore", "inherit"] });
+  spawnSync(process.platform === "win32" ? "python" : "python3", [path.join(ROOT, "generator", "generate.py"), "--case", "amber-heron", "--scale", "0", "--out", folder], { stdio: ["ignore", "ignore", "inherit"] });
   spawnSync(process.execPath, ["--no-warnings", path.join(ROOT, "dist", "cli.mjs"), "demo", folder, "test-heist"], { stdio: ["ignore", "ignore", "inherit"] });
   await heistTests("test-heist", folder, true);
   await sharkd.forget("");

@@ -5,8 +5,8 @@ import { get, num } from "../api.ts";
 import { run } from "../commands.ts";
 import { Act } from "../ui.tsx";
 
-export function Welcome({ samples, open, start }: { samples: any[]; open: () => void; start: () => void }) {
-  return <div className="begin" style={{ textAlign: "left", margin: "0 auto" }}><h1>Welcome to {APP}</h1><p className="dim">Open any capture that Wireshark reads, or drop it on this window.</p><div className="row"><button className="btn main" onClick={open}>Open a capture</button><button className="btn" onClick={start}>Start a case with evidence and authority</button></div>
+export function Welcome({ samples, open, start, tour }: { samples: any[]; open: () => void; start: () => void; tour: () => void }) {
+  return <div className="begin" style={{ textAlign: "left", margin: "0 auto" }}><h1>Welcome to {APP}</h1><p className="dim">Open any capture that Wireshark reads, or drop it on this window.</p><div className="row">{samples.length > 0 && <button className="btn main" onClick={tour}>Take the tour</button>}<button className={`btn ${samples.length ? "" : "main"}`} onClick={open}>Open a capture</button><button className="btn" onClick={start}>Start a case with evidence and authority</button></div>
     {samples.length > 0 && <><h3>Or try a sample</h3>{samples.map((s) => <button key={s.file} className="fn" onClick={() => run(`sample.${s.file}`)}><b>{s.title}</b><span className="dim">{s.look}</span></button>)}</>}</div>;
 }
 export function Huge({ open }: { open: (millions: number) => Promise<void> }) {

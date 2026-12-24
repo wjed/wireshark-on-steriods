@@ -15,7 +15,7 @@ import { quote } from "./facts.ts";
 
 const exe = process.platform === "win32" ? "zeek.exe" : "zeek";
 /** Where Zeek was installed: WIRETRAIL_ZEEK, or a folder "zeek" beside the source tree. */
-const HOME = [process.env.WIRETRAIL_ZEEK, path.join(ROOT, "zeek-engine"), path.join(ROOT, "..", "..", "zeek"), "/opt/zeek", "/usr/local/zeek", "/usr"].find((d) => d && fs.existsSync(path.join(d, "bin", exe))) ?? "";
+const HOME = [process.env.WIRETRAIL_ZEEK, path.join(ROOT, "zeek-engine"), path.join(ROOT, "..", "..", "zeek"), "/opt/zeek", "/usr/local/zeek", "/opt/homebrew", "/usr/local", "/usr"].find((d) => d && fs.existsSync(path.join(d, "bin", exe))) ?? "";
 const SCRIPT = path.join(ROOT, "zeek", "wiretrail.zeek");
 // Zeek asks name servers when a script holds a host name. Never here: Wiretrail sends nothing anywhere.
 const env = () => ({ ...process.env, TZ: "UTC", ZEEK_DNS_FAKE: "1", ZEEKPATH: [".", "share/zeek", "share/zeek/policy", "share/zeek/site", "share/zeek/builtin-plugins"].map((x) => (x === "." ? x : path.join(HOME, x))).join(path.delimiter) });

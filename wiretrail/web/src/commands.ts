@@ -46,7 +46,7 @@ export function menus(recent: () => Entry[], samples: () => Entry[] = () => []):
     { label: "Telephony", items: [["stats.calls", "VoIP Calls"]] },
     { label: "Tools", items: () => ([["transform.zeek", "Zeek Logs"], ["transform.pipeline", "Pipelines"], ["transform.trace", "Trace This Conversation", "Ctrl+Shift+Y"]] as Entry[]).filter((e) => command(e[0 as never])) },
     { label: "Insights", items: INSIGHTS },
-    { label: "Help", items: [["help.keys", "Keyboard Shortcuts", "F1"], ["palette", "Find a Command\u2026", "Ctrl+K"], "-", ["help.compare", "Old Way, New Way"], ["help.about", `About ${APP}`]] },
+    { label: "Help", items: [["help.tour", "Take the Tour"], ["help.keys", "Keyboard Shortcuts", "F1"], ["palette", "Find a Command\u2026", "Ctrl+K"], "-", ["help.compare", "Old Way, New Way"], ["help.about", `About ${APP}`]] },
   ];
 }
 export const items = (e: Entry[] | (() => Entry[])) => (typeof e === "function" ? e() : e);
