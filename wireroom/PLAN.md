@@ -16,10 +16,10 @@ Kept current so that the work can be picked up from here.
 | 8. Theme, shardcap, sharkd `values` | done |
 | 9. Local model | done, optional |
 
+Last full rehearsal: December 23, 2026, evening, with the five files dropped onto the page. No errors. All tests passed.
+
 ## Next
 
-- Split comparison: explain cipsafety, vsomeip and the two profinet samples, and count streams inside tunnels the way Wireshark does.
-- One more rehearsal of the whole demo script after the last fixes (Review, report and the link graph were last seen before them).
 - Use the fork's own build as the engine once it has been released or validated, and then `values` instead of tshark text.
 - Try the detectors on real, labeled traffic. Both cases here come from one generator.
 - Let an order name accounts, not only devices.

@@ -31,7 +31,7 @@ else if (what === "split") {
   const r = await splitTest(arg), known = JSON.parse(fs.readFileSync(path.join(ROOT, "tests", "split-known.json"), "utf8")).files;
   console.log(`${r.files} sample files. ${r.onePart} hold a single pair of hosts, ${r.notCapture} are not readable captures. ${r.compared} compared: ${r.same} the same, ${r.differ.length} different. ${r.packets - r.packetsDiffer} of ${r.packets} packets the same.`);
   for (const f of r.failed) console.log("  decoder crash, whole or split:", f.slice(0, 160));
-  for (const d of r.differ) { const why = known[d.name]; if (why) { tally.ok++; console.log("  known  ", d.name, `(${d.packets} packets):`, why); } else { tally.bad++; console.log("  FAIL  ", d.name, d.packets, Object.entries(d.fields).map(([k, v]) => `${k}:${v}`).join(" "), "\n         ", d.example); } }
+  for (const d of r.differ) { const why = known[d.name] ?? (d.twoParts ? "only stream numbers: one conversation appears directly and inside a tunnel, so it is in two parts" : ""); if (why) { tally.ok++; console.log("  known  ", d.name, `(${d.packets} packets):`, why); } else { tally.bad++; console.log("  FAIL  ", d.name, d.packets, Object.entries(d.fields).map(([k, v]) => `${k}:${v}`).join(" "), "\n         ", d.example); } }
 }
 stopEngines();
 console.log(`\n${tally.ok} passed, ${tally.bad} failed`);

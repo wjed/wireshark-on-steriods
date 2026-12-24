@@ -42,7 +42,7 @@ export function Explore() {
     if (want) { const [, letter, n] = /^([A-Z]\d*)-(\d+)$/.exec(want) ?? []; if (letter) get(`/cases/${caseId}/position?${qs({ filter, item: letter, num: n })}`).then((p) => { if (p.index >= 0) { setTop(Math.max(0, p.index - 5)); setSel(p.index); } else if (p.reason) say(p.reason, true); }, () => {}); }
   }, [filter, want, caseId, data.analysis?.at]);
   useEffect(() => { for (let p = Math.floor(top / PAGE); p <= Math.floor((top + rows) / PAGE); p++) if (p * PAGE < Math.max(total, 1)) void load(p); }, [top, rows, total, load]);
-  useEffect(() => { const o = new ResizeObserver(() => setRows(Math.floor((list.current!.clientHeight - 27) / ROW) + 1)); o.observe(list.current!); return () => o.disconnect(); }, []);
+  useEffect(() => { const el = list.current; if (!el) return; const o = new ResizeObserver(() => setRows(Math.floor((el.clientHeight - 27) / ROW) + 1)); o.observe(el); return () => o.disconnect(); }, [!!stream]);
   const at = (i: number) => pages.current.get(Math.floor(i / PAGE))?.[i % PAGE], row = sel >= 0 ? at(sel) : undefined;
   const move = (i: number) => { if (!total) return; i = Math.max(0, Math.min(total - 1, i)); setSel(i); setTop((t) => (i < t ? i : i > t + rows - 3 ? Math.min(maxTop, i - rows + 3) : t)); };
   useEffect(() => {

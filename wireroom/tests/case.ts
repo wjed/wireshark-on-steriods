@@ -11,7 +11,7 @@ import { readCapture } from "../server/src/pcap.ts";
 import { filterPart } from "../server/src/engine.ts";
 import { checkAgain, plainFilters } from "../server/src/report.ts";
 import { followStream, packetDetail, refsFor, writeMixed } from "../server/src/slices.ts";
-import { exportRows, packetList } from "../server/src/views.ts";
+import { entities, entityPage, exportRows, graph, overview, packetList } from "../server/src/views.ts";
 import { check } from "./check.ts";
 
 /** Each is answered by the database and by the engine. The packets have to be the same ones. */
@@ -95,6 +95,18 @@ export async function caseTests(id: string, truthFile: string, full: boolean) {
       for (const [letter, theirs] of by) { const ours = await c.facts.numbers(`SELECT num FROM packets WHERE item=${c.item(letter).id} AND (${sql})`); assert.ok(ours.length === theirs.size && ours.every((n) => theirs.has(n)), `${x.title}, item ${letter}: ${ours.length} here, ${theirs.size} in Wireshark`); }
     }
     assert.ok(a.alerts.every((x) => plainFilters(x.proof.filter).length), a.alerts.filter((x) => !plainFilters(x.proof.filter).length).map((x) => x.proof.filter).join("\n"));
+  });
+
+  await check("every screen gets its data, and charts and totals agree with the packets behind them", async () => {
+    for (const f of ["", "dns", `wr.item == "D"`, "tcp.port == 443 && ip.addr == 10.0.0.0/8"]) {
+      const o: any = await overview(c, f), total = (await packetList(c, f, 0, 1)).total;
+      assert.equal(o.total, total);
+      assert.equal(o.time.rows.reduce((s: number, r: any) => s + r.n, 0), total);
+      if (o.protocols.length < 14) assert.equal(o.protocols.reduce((s: number, r: any) => s + r.n, 0), total);
+      for (const list of [o.protocols, o.talkers, o.servers, o.items]) for (const r of list.slice(0, 3)) assert.equal((await packetList(c, r.filter, 0, 1)).total, r.n, r.filter);
+    }
+    for (const kind of ["device", "address", "name", "account", "file"]) { const list = await entities(c, kind, ""); assert.ok(list.length, kind); for (const x of list.slice(0, 3) as any[]) { const p: any = await entityPage(c, kind, x.id, kind === "device" ? x.item : ""); assert.ok(p && p.totals.n > 0, `${kind} ${x.id}`); } }
+    for (const all of [false, true]) { const g = await graph(c, all); assert.ok(g.nodes.length > 10 && g.edges.length > 10); for (const e of g.edges.filter((v) => v.key).slice(0, 12)) assert.ok((await packetList(c, e.filter, 0, 1)).total > 0, e.filter); }
   });
 
   // The authority lock ---------------------------------------------------------------------------

@@ -6,12 +6,12 @@ Decoding on all cores means splitting a capture first. Packets between the same 
 |---|---|
 | Sample files up to 3 MB | 2,533 |
 | Compared (more than one pair of hosts, and the decoder does not crash on them) | 502 |
-| Identical in every field, stream numbers included | 441 |
-| Different | 61 |
+| Identical in every field, stream numbers included | 447 |
+| Different | 55 |
 | Packets compared | 79,455 |
-| Packets identical | 78,167 (98.4%) |
+| Packets identical | 78,611 (98.9%) |
 
-Of the 61 files, 20 are explained one by one in `tests/split-known.json`. 37 differ only in a stream number: Wireshark counts streams inside tunnels too, and WIREROOM counts one stream per packet. **Four are not explained yet** (cipsafety, vsomeip and the two profinet files), so `tests.mjs split` still reports failures for these and for the stream numbers. None of this affects the two demonstration cases, where stream numbers were compared with Wireshark's own on whole evidence files.
+Every difference is explained. 25 files are listed one by one in `tests/split-known.json`. In the other 30 only stream numbers differ, because one conversation appears both directly and inside a tunnel and so ends up in two parts. The test checks that this really is the cause. Any other difference fails the test.
 
 ## What is kept together on purpose
 
@@ -25,13 +25,14 @@ Of the 61 files, 20 are explained one by one in `tests/split-known.json`. 37 dif
 1. **A third host is announced.** One host tells another where a third will connect (FTP between two servers, some call proxies). The third connection is a different pair, so the decoder shows it as plain data.
 2. **A question to everyone, an answer to one.** Some discovery protocols use a port that the decoder only learns from the broadcast.
 3. **One connection over several addresses** (SCTP). Relative counters restart.
-4. **Files that mix network packets with exported data** that has no addresses.
+4. **Two devices agree over IP, then talk without it** (PROFINET). The plain Ethernet frames stay in part 0.
+5. **Files that mix network packets with exported data** that has no addresses.
 
 In all of these the bytes, addresses, ports, sizes and times are right. What is missing is the name of an inner protocol or part of the summary line.
 
 ## Stream numbers
 
-The decoder counts streams from 0 in each part. WIREROOM counts them again over the whole item, in order of appearance. The test compares the result with Wireshark's own numbers. They can differ in captures with tunnels (GRE, GTP, LISP and others), where one packet belongs to several streams.
+The decoder counts streams from 0 in each part. WIREROOM counts them again over the whole item, in order of appearance. Streams inside tunnels are counted too. The test compares the result with Wireshark's own numbers.
 
 ## Numbers in the decoder's own text
 

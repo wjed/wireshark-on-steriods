@@ -21,6 +21,7 @@ thead { display: table-header-group; }
 tr { break-inside: avoid; }
 .meta th { width: 11em; background: #f3f4f6; }
 .packets { font-size: 7.8pt; }
+.packets th { white-space: nowrap; }
 .r { text-align: right; white-space: nowrap; }
 .mono { font-family: "IBM Plex Mono", Consolas, monospace; }
 .small { font-size: 8pt; color: #333; }

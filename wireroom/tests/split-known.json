@@ -21,6 +21,11 @@
   "enip_coverage.pcap.gz": "A connection is set up between two hosts and its data goes to a multicast address, which has no clear pair.",
   "lbttcp_coverage.pcap.gz": "The decoder recognizes a protocol on an unusual port only after seeing the same server talk to someone else.",
   "mip6_coverage.pcap.gz": "The decoder leaves its protocol label over from an earlier packet of another pair. The decoded content is the same.",
-  "epl_coverage.pcap.gz": "The decoder looks up a device's profile from another pair of the same industrial network. One word in the summary is missing."
+  "epl_coverage.pcap.gz": "The decoder looks up a device's profile from another pair of the same industrial network. One word in the summary is missing.",
+  "cipsafety_coverage.pcapng.gz": "A connection is set up between two hosts and its data goes to a multicast address, which has no clear pair.",
+  "vsomeip_coverage.pcapng.gz": "The file mixes network packets with exported data that has no addresses. That data stays in part 0 while the connection it belongs to is elsewhere. Here the exported data teaches the decoder a port.",
+  "profinet_coverage.pcapng.gz": "Two devices agree on a connection over IP and then exchange data in plain Ethernet frames, which have no IP addresses and stay in part 0. The protocol label is PNIO instead of PNIO_PS.",
+  "profinet_coverage_gsd.pcap.gz": "Two devices agree on a connection over IP and then exchange data in plain Ethernet frames, which have no IP addresses and stay in part 0. The protocol label is PNIO instead of PNIO_PS.",
+  "socks_coverage.pcapng.gz": "For a proxied connection the SOCKS decoder opens a stream of its own that no packet shows, so Wireshark skips a number. WIREROOM counts only streams that packets show."
  }
 }

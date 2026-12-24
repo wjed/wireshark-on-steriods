@@ -41,7 +41,7 @@ export async function splitTest(shard = "1/1", limit = 1e9) {
     } catch (e) { notCapture++; void e; }
   }
   let packets = 0, same = 0;
-  const differ: { name: string; packets: number; fields: Record<string, number>; example: string }[] = [], failed: string[] = [];
+  const differ: { name: string; packets: number; fields: Record<string, number>; example: string; twoParts: boolean }[] = [], failed: string[] = [];
   await inParallel(jobs, CORES, async (j) => {
     // The whole file goes through the same reader and writer, in one part, so only the splitting differs.
     const one = split({ source: j.source, outDir: path.join(j.out, "one"), parts: 1, policy: ALL, clockOffsetNs: "0" });
@@ -55,9 +55,16 @@ export async function splitTest(shard = "1/1", limit = 1e9) {
     for (const line of fs.readFileSync(j.r.indexFile, "utf8").split("\n")) { const [num, part, seq] = line.split(",").map(Number); original.set(`${part}/${seq}`, num); }
     const info = FIELDS.findIndex((f) => f.field === "_ws.col.info");
     // Stream numbers are counted again in order of appearance. That has to give Wireshark's own numbers.
+    // One conversation can appear directly and also inside a tunnel between two other hosts. Then it is in two parts
+    // and gets two numbers. That is the only reason accepted for a different number, and it is checked here.
+    let cut = 0, muddled = 0;
     for (const name of LOCAL) {
-      const at = FIELDS.findIndex((f) => f.field === name), known = new Map<string, number>();
-      for (const line of fs.readFileSync(j.r.indexFile, "utf8").split("\n")) { const [num, part, seq] = line.split(",").map(Number), y = byPart.get(part)?.get(seq); if (!num || !y?.[at] || y[at].includes("\x1f")) continue; const k = `${part}/${y[at]}`; if (!known.has(k)) known.set(k, known.size); y[at] = String(known.get(k)); }
+      const at = FIELDS.findIndex((f) => f.field === name), known = new Map<string, number>(), means = new Map<string, Set<string>>();
+      for (const line of fs.readFileSync(j.r.indexFile, "utf8").split("\n")) { const [num, part, seq] = line.split(",").map(Number), y = byPart.get(part)?.get(seq)?.[at]?.split("\x1f") ?? [], x = w.get(num)?.[at]?.split("\x1f") ?? []; if (y[0]) y.forEach((v, i) => { const k = `${part}/${v}`; means.set(k, (means.get(k) ?? new Set()).add(x[i])); }); }
+      const wholes = [...means.values()].map((s) => [...s][0]);
+      cut += wholes.length - new Set(wholes).size;
+      muddled += [...means.values()].filter((s) => s.size > 1).length;
+for (const line of fs.readFileSync(j.r.indexFile, "utf8").split("\n")) { const [num, part, seq] = line.split(",").map(Number), y = byPart.get(part)?.get(seq); if (!num || !y?.[at]) continue; y[at] = y[at].split("\x1f").map((v) => { const k = `${part}/${v}`; if (!known.has(k)) known.set(k, known.size); return known.get(k); }).join("\x1f"); }
     }
     const fields: Record<string, number> = {};
     let bad = 0, example = "";
@@ -71,7 +78,7 @@ export async function splitTest(shard = "1/1", limit = 1e9) {
       FIELDS.forEach((f, i) => { if ((x[i] ?? "") !== (y[i] ?? "")) { fields[f.field] = (fields[f.field] ?? 0) + 1; hit = true; if (!example) example = `packet ${num} ${f.field}: "${(x[i] ?? "").slice(0, 70)}" | "${(y[i] ?? "").slice(0, 70)}"`; } });
       if (hit) bad++;
     }
-    if (bad) differ.push({ name: j.name, packets: bad, fields, example }); else same++;
+    if (bad) differ.push({ name: j.name, packets: bad, fields, example, twoParts: Object.keys(fields).every((f) => LOCAL.has(f)) && cut > 0 && !muddled }); else same++;
     fs.rmSync(j.out, { recursive: true, force: true });
   });
   fs.rmSync(work, { recursive: true, force: true });

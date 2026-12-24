@@ -112,6 +112,14 @@ export class Facts {
     await this.run(`INSERT INTO packets SELECT * FROM (SELECT ${item}::BIGINT*4294967296 + i.num AS id, ${item} AS item, i.num, i.ts, i.len, i.caplen, i.part, i.seq, i.off, i.flag, r.seq IS NOT NULL AS decoded, ck.c AS conv,
       ${a("src")} AS src, ${a("dst")} AS dst, ${port("srcport")} AS sport, ${port("dstport")} AS dport, ${select}
       FROM ${idx} i LEFT JOIN ${raw} r ON r.part=i.part AND r.seq=i.seq JOIN ck ON ck.ckey=(${ckey})) ORDER BY ts, id`);
+    // A packet inside a tunnel belongs to several streams, and Wireshark counts all of them. Count again if there are any.
+    for (const c of ["tcp_stream", "udp_stream"]) {
+      if (!(await this.one<{ n: number }>(`SELECT count(*)::INTEGER n FROM ${raw} WHERE contains(${c}, ${S})`)).n) continue;
+      await this.run(`CREATE OR REPLACE TABLE st AS SELECT part, v, (row_number() OVER (ORDER BY min(num*1000 + pos)) - 1)::INTEGER s FROM (SELECT i.part, i.num, unnest(string_split(r.${c}, ${S})) v, generate_subscripts(string_split(r.${c}, ${S}), 1) pos FROM ${raw} r JOIN ${idx} i ON r.part=i.part AND r.seq=i.seq WHERE r.${c} IS NOT NULL) GROUP BY 1,2`);
+      await this.run(`UPDATE packets SET ${c} = m.s FROM (SELECT i.num, st.s FROM ${raw} r JOIN ${idx} i ON r.part=i.part AND r.seq=i.seq JOIN st ON st.part=r.part AND st.v=${first(`r.${c}`)} WHERE r.${c} IS NOT NULL) m WHERE packets.item=${item} AND packets.num=m.num`);
+      await this.run(`INSERT INTO more SELECT ${item}::BIGINT*4294967296 + x.num, '${c.replace("_", ".")}', st.s::VARCHAR FROM (SELECT i.part, i.num, unnest(string_split(r.${c}, ${S})) v FROM ${raw} r JOIN ${idx} i ON r.part=i.part AND r.seq=i.seq WHERE contains(r.${c}, ${S})) x JOIN st USING (part, v)`);
+      await this.run(`DROP TABLE st`);
+    }
     await this.run(`DROP TABLE ck`);
     for (const f of FIELDS) {
       if (f.type === "flag" || f.field.endsWith(".stream")) continue;

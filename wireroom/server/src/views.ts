@@ -61,20 +61,23 @@ export async function overview(c: Case, filter: string) {
   const [time, protocols, talkers, servers, asked, items, cookies, codes] = await Promise.all([
     f.rows(`SELECT item, ((ts - ${base})//${step})::INTEGER b, count(*)::INTEGER n, sum(len)::BIGINT bytes FROM packets WHERE ${sql} GROUP BY 1,2 ORDER BY 2`),
     // Counted by conversation: the packets that carry a TLS session count as TLS, not as bare TCP.
-    f.rows(`SELECT COALESCE(v.app, x.col_protocol, 'not decoded') p, sum(n)::INTEGER n, sum(bytes)::BIGINT bytes FROM (SELECT conv, any_value(col_protocol) col_protocol, count(*) n, sum(len) bytes FROM packets WHERE ${sql} GROUP BY 1) x LEFT JOIN convs v USING (conv) GROUP BY 1 ORDER BY 3 DESC LIMIT 14`),
+    f.rows(`SELECT COALESCE(v.app, x.col_protocol, 'not decoded') p, sum(x.n)::INTEGER n, sum(x.bytes)::BIGINT bytes FROM (SELECT conv, any_value(col_protocol) col_protocol, count(*) n, sum(len) bytes FROM packets WHERE ${sql} GROUP BY 1) x LEFT JOIN convs v USING (conv) GROUP BY 1 ORDER BY 3 DESC LIMIT 14`),
     f.rows(`WITH x AS (SELECT item, src ip, len, true o FROM packets WHERE ${sql} UNION ALL SELECT item, dst, len, false FROM packets WHERE ${sql}) SELECT x.item, x.ip, sum(len)::BIGINT bytes, sum(CASE WHEN o THEN len ELSE 0 END)::BIGINT sent, count(*)::INTEGER n FROM x JOIN hosts h USING (item, ip) WHERE h.local GROUP BY 1,2 ORDER BY 3 DESC LIMIT 12`),
-    f.rows(`WITH x AS (SELECT item, src ip, len FROM packets WHERE ${sql} UNION ALL SELECT item, dst, len FROM packets WHERE ${sql}) SELECT arg_max(item, length(h.name)) item, ip, sum(len)::BIGINT bytes, count(*)::INTEGER n FROM x JOIN hosts h USING (item, ip) WHERE NOT h.local AND NOT ${isPrivate("ip")} GROUP BY 2 ORDER BY 3 DESC LIMIT 12`),
+    f.rows(`WITH x AS (SELECT item, src ip, len FROM packets WHERE ${sql} UNION ALL SELECT item, dst, len FROM packets WHERE ${sql}) SELECT arg_max(item, length(h.name)) item, ip, sum(len)::BIGINT bytes, count(*)::INTEGER n, list(DISTINCT item) places FROM x JOIN hosts h USING (item, ip) WHERE NOT h.local AND NOT ${isPrivate("ip")} GROUP BY 2 ORDER BY 3 DESC LIMIT 12`),
     f.rows(`SELECT dns_qry_name q, count(*)::INTEGER n, count(DISTINCT src)::INTEGER who FROM packets WHERE ${sql} AND dns_flags_response=0 AND dns_qry_name IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 12`),
     f.rows(`SELECT item, count(*)::INTEGER n, sum(len)::BIGINT bytes, min(ts)::VARCHAR a, max(ts)::VARCHAR b FROM packets WHERE ${sql} GROUP BY 1 ORDER BY 1`),
     f.one(`SELECT count(DISTINCT src)::INTEGER n FROM packets WHERE ${sql} AND http_cookie IS NOT NULL`),
     f.rows(`SELECT tls_handshake_ja4 j, count(*)::INTEGER n, count(DISTINCT src)::INTEGER who FROM packets WHERE ${sql} AND tls_handshake_ja4 IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 8`),
   ]);
+  // A server can be the collected device in one item and an outsider in another. The link has to open what the bar counts.
+  const own = new Set((await f.rows<{ ip: string }>(`SELECT DISTINCT ip FROM hosts WHERE local`)).map((h) => h.ip));
+  const outside = (t: any) => (own.has(t.ip) ? conj(t.places.map((i: number) => `wr.item == "${c.letterOf(i)}"`).join(" || "), addr(t.ip)) : addr(t.ip));
   return {
     filter, total: range.n, bytes: range.bytes, convs: range.convs, cut: range.cut, items: items.map((i) => ({ item: c.letterOf(i.item), n: i.n, bytes: i.bytes, t0: Number(BigInt(i.a) / 1000000n), t1: Number(BigInt(i.b) / 1000000n), filter: both(`wr.item == "${c.letterOf(i.item)}"`) })),
     time: { t0: Number(base / 1_000_000n), step: Number(step / 1_000_000n), end: Number(b / 1_000_000n), rows: time.map((t) => ({ item: c.letterOf(t.item), b: t.b, n: t.n, bytes: t.bytes })) },
     protocols: protocols.map((p) => ({ label: p.p, n: p.n, bytes: p.bytes, filter: both(protocolFilter(p.p)) })),
     talkers: talkers.map((t) => ({ label: names(t.item, t.ip), item: c.letterOf(t.item), ip: t.ip, bytes: t.bytes, sent: t.sent, n: t.n, filter: both(`wr.item == "${c.letterOf(t.item)}" && wr.addr == ${text(t.ip)}`) })),
-    servers: servers.map((t) => ({ label: names(t.item, t.ip), ip: t.ip, bytes: t.bytes, n: t.n, filter: both(addr(t.ip)) })),
+    servers: servers.map((t) => ({ label: names(t.item, t.ip), ip: t.ip, bytes: t.bytes, n: t.n, filter: both(outside(t)) })),
     names: asked.map((q) => ({ label: q.q, n: q.n, who: q.who, filter: both(`dns.qry.name == ${text(q.q)}`) })),
     prints: codes.map((j) => ({ label: j.j, n: j.n, who: j.who, filter: both(`tls.handshake.ja4 == ${text(j.j)}`) })),
     browsers: cookies.n, by, ms: +(performance.now() - start).toFixed(1),

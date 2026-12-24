@@ -23,7 +23,7 @@ function layout(g: any): Map<string, { x: number; y: number }> {
   forceAtlas2.assign(G, { iterations: g.nodes.length > 200 ? 250 : 700, settings: { ...forceAtlas2.inferSettings(G), gravity: 1.6, scalingRatio: 26, strongGravityMode: false, barnesHutOptimize: g.nodes.length > 400, slowDown: 6 } });
   const p = new Map<string, { x: number; y: number }>(); G.forEachNode((id, a) => p.set(id, { x: a.x * 1.55, y: a.y }));
   const list = g.nodes.filter((n: any) => n.key).map((n: any) => p.get(n.id)!), xs = [...p.values()], span = Math.max(1, Math.max(...xs.map((q) => q.x)) - Math.min(...xs.map((q) => q.x)));
-  for (let k = 0; k < 120; k++) for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) { const dx = (list[j].x - list[i].x) / span, dy = (list[j].y - list[i].y) / span, ax = Math.abs(dx), ay = Math.abs(dy); if (ax < .15 && ay < .052) { const push = (.052 - ay) * span * .3 * (dy >= 0 ? 1 : -1); list[i].y -= push; list[j].y += push; } }
+  for (let k = 0; k < 120; k++) for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) { const dx = (list[j].x - list[i].x) / span, dy = (list[j].y - list[i].y) / span, ax = Math.abs(dx), ay = Math.abs(dy); if (ax < .24 && ay < .052) { const push = (.052 - ay) * span * .3 * (dy >= 0 ? 1 : -1); list[i].y -= push; list[j].y += push; } }
   return p;
 }
 function Canvas({ g, all, setAll }: { g: any; all: boolean; setAll: (v: boolean) => void }) {
