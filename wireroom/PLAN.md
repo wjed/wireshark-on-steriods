@@ -18,6 +18,8 @@ Kept current so that the work can be picked up from here.
 
 ## Next
 
+- Split comparison: explain cipsafety, vsomeip and the two profinet samples, and count streams inside tunnels the way Wireshark does.
+- One more rehearsal of the whole demo script after the last fixes (Review, report and the link graph were last seen before them).
 - Use the fork's own build as the engine once it has been released or validated, and then `values` instead of tshark text.
 - Try the detectors on real, labeled traffic. Both cases here come from one generator.
 - Let an order name accounts, not only devices.
@@ -36,6 +38,10 @@ Kept current so that the work can be picked up from here.
 - **All times are UTC**, everywhere, and marked.
 - **Engines run below normal priority**, with limits on time and memory, so that the PC stays usable.
 - **TLS in the demonstration case is real.** Structure and sizes come from the seed, but the keys are fresh on each run, so file hashes differ between runs.
+- **Stream direction comes from the packets.** sharkd's `follow` answer lists each side's bytes under the other side's name (seen in 4.6.0). WIREROOM works out client, server and amounts itself.
+- **One connection seen in two captures** is recognized by equal byte counts, server, port and start time. It ties the encrypted upload to the readable copy, and compares two clocks.
+- **A usual day needs three other days.** Without them an upload ranks lower and says why.
+- **An analyst asks, Review opens.** Nobody opens bystanders' traffic alone.
 - **The model never sees packets.** It sees computed facts, returns separate claims, and code checks each one.
 
 ## Where things are

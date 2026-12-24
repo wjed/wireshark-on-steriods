@@ -250,7 +250,8 @@ export function split(job: SplitJob, progress?: (packets: number, fraction: numb
       return;
     }
     links.add(p.iface.link);
-    known = findLayers(p.iface.link, d) && known;
+    const readable = findLayers(p.iface.link, d);
+    if (!readable) known = false;
     const net = L.net, v = L.v;
     const src = v === 4 ? d.readUInt32BE(net + 12) : 0, dst = v === 4 ? d.readUInt32BE(net + 16) : 0;
 
@@ -281,7 +282,7 @@ export function split(job: SplitJob, progress?: (packets: number, fraction: numb
     // 3. Which part? Traffic without a clear pair stays together in part 0, in its order.
     let part = 0;
     const t = L.transport;
-    if (!known) {
+    if (!readable) {                         // a link type this splitter does not know: only these packets stay in part 0
       part = 0;
     } else if (v === 4) {
       const dhcp = L.proto === 17 && (L.sport === 67 || L.sport === 68 || L.dport === 67 || L.dport === 68);

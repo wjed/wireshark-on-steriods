@@ -71,12 +71,12 @@ export async function tellStory(c: Case, found: Found & { alerts: Alert[] }): Pr
         const passed = recovered.find((f) => found.files.some((g) => g.sha256 === f.sha256 && g.item === f.item && g.to === f.from && BigInt(g.ts) < BigInt(f.ts)));
         if (passed) {
           const g = found.files.find((x) => x.sha256 === passed.sha256 && x.item === passed.item && x.to === passed.from)!;
-          event(`story-${up.id}`, [up], `${up.whoName} passes the file on to ${up.otherName}`, `The server ${up.whoName} had received ${passed.name} (${mb(passed.size)}) from ${outside(g.item, g.from)} at ${clock(g.ts).slice(11)}. At ${clock(up.start).slice(11)} it sent the same file, byte for byte, to ${up.otherName}.${passed.via === "http" ? " The keys delivered with this item made the file readable." : ""}`, { files: [g.id, passed.id] });
+          event(`story-${up.id}`, [up], `${up.whoName} passes the file on to ${up.otherName}`, `The server ${up.whoName} had received ${passed.name} (${mb(passed.size)}) from ${outside(g.item, g.from)} at ${clock(g.ts).slice(11)}. At ${clock(up.start).slice(11)} it sent the same file, byte for byte, to ${up.otherName}.${passed.via === "http" ? " The keys delivered with this item made the file readable." : ""}`, { files: [g.id, passed.id], ...(copies.has(passed.id) ? { severity: "serious" as const } : {}) });
           out[out.length - 1].proofs.unshift({ label: `Receives ${g.name}`, item: g.item, proof: await prove(c, g.filter) });
           continue;
         }
       }
-      const list = [up, dns].filter((x) => x !== undefined).sort((x, y) => (BigInt(x.start) < BigInt(y.start) ? -1 : 1));
+      const list = [up, dns].filter((x) => x !== undefined);
       event(`story-${(up ?? dns)!.id}`, list, up ? up.title : dns!.title, `${up?.sentence ?? ""}${up && dns ? ` Around the same time it made ${dns.data.names} DNS lookups under ${dns.data.zone} that look like data carried out in numbered pieces.` : ""}${!up ? dns!.sentence : ""}`);
       const e = out[out.length - 1];
       if (up) {

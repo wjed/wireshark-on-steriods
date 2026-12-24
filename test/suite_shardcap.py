@@ -67,6 +67,6 @@ class TestShardcap:
 
     @pytest.mark.parametrize('parts', ['0', '1', '257', 'x'])
     def test_bad_number_of_parts(self, cmd_shardcap, capture_file, tmp_path, test_env, parts):
-        run = subprocess.run([cmd_shardcap, '-n', parts, capture_file('dhcp.pcap'), str(tmp_path / 'p')], capture_output=True, encoding='utf-8', env=test_env)
+        run = subprocess.run([cmd_shardcap, '-n', parts, capture_file('dhcp.pcap'), str(tmp_path / 'p')], capture_output=True, encoding='utf-8', env=test_env, check=False)
         assert run.returncode != 0
         assert 'number of parts' in run.stderr

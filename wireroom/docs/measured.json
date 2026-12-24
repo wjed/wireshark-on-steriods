@@ -1,45 +1,51 @@
 {
  "date": "2026-12-24",
  "computer": "Intel(R) Core(TM) i9-9900K CPU @ 3.60GHz, 32 GB of memory",
- "packets": 1683739,
- "bytes": 1225779532,
+ "packets": 1682095,
+ "bytes": 1222888400,
  "old": {
-  "open": 10.4,
-  "filter": 15.1,
+  "open": 11,
+  "filter": 14.1,
   "filters": [
    13.8,
-   15.4,
-   16.7,
-   15.3,
+   13.7,
+   17,
+   15.2,
+   14,
    14.1,
-   14.1,
-   15.1
+   15
   ],
   "memoryGb": 2.7,
   "how": "sharkd, Wireshark's own engine without its window, loaded the whole file and ran each filter over it. The window adds a little to each time."
  },
  "now": {
-  "searchable": 41.3,
+  "searchable": 36,
   "steps": {
-   "receive": 9.921490900000004,
-   "split": 3.9984406000000017,
-   "decode": 17.418508000000003,
-   "store": 9.919844799999991,
-   "searchable": 41.327,
-   "analyze": 2.8434116999999968
+   "receive": 6.974466799999995,
+   "split": 3.871822199999995,
+   "decode": 17.101530399999987,
+   "store": 8.002634900000004,
+   "searchable": 36.019,
+   "analyze": 2.6024286999999893
   },
+  "rare": 4.3,
+  "rareFilters": [
+   4,
+   4.9,
+   4.3
+  ],
   "filter": 0.016,
   "filters": [
    0.014,
-   0.015,
-   0.021,
-   0.021,
+   0.014,
+   0.02,
+   0.02,
    0.018,
    0.016,
-   0.014
+   0.015
   ],
-  "packet": 0.024,
-  "slowestPacket": 0.055,
+  "packet": 0.022,
+  "slowestPacket": 0.042,
   "memoryGb": 2.4
  },
  "filters": [

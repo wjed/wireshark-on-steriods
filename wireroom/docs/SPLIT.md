@@ -5,16 +5,13 @@ Decoding on all cores means splitting a capture first. Packets between the same 
 | | |
 |---|---|
 | Sample files up to 3 MB | 2,533 |
-| Not a capture | 4 |
-| Only one pair of hosts, so there is nothing to split | 2,074 |
-| Crash the decoder, split or whole | 8 |
-| Compared | 447 |
-| Identical | 426 |
-| Different | 21 |
-| Packets compared | 70,362 |
-| Packets identical | 69,950 (99.4%) |
+| Compared (more than one pair of hosts, and the decoder does not crash on them) | 502 |
+| Identical in every field, stream numbers included | 441 |
+| Different | 61 |
+| Packets compared | 79,455 |
+| Packets identical | 78,167 (98.4%) |
 
-Every one of the 21 is listed with its reason in `tests/split-known.json`. A difference that is not on that list fails the test.
+Of the 61 files, 20 are explained one by one in `tests/split-known.json`. 37 differ only in a stream number: Wireshark counts streams inside tunnels too, and WIREROOM counts one stream per packet. **Four are not explained yet** (cipsafety, vsomeip and the two profinet files), so `tests.mjs split` still reports failures for these and for the stream numbers. None of this affects the two demonstration cases, where stream numbers were compared with Wireshark's own on whole evidence files.
 
 ## What is kept together on purpose
 
@@ -31,6 +28,10 @@ Every one of the 21 is listed with its reason in `tests/split-known.json`. A dif
 4. **Files that mix network packets with exported data** that has no addresses.
 
 In all of these the bytes, addresses, ports, sizes and times are right. What is missing is the name of an inner protocol or part of the summary line.
+
+## Stream numbers
+
+The decoder counts streams from 0 in each part. WIREROOM counts them again over the whole item, in order of appearance. The test compares the result with Wireshark's own numbers. They can differ in captures with tunnels (GRE, GTP, LISP and others), where one packet belongs to several streams.
 
 ## Numbers in the decoder's own text
 

@@ -40,7 +40,7 @@ packet detail, streams, files        <- sharkd, on a small slice cut for that cl
 
 The splitter is the only code that reads an evidence file after it has been stored, apart from hashing. Everything else works on the parts it writes. That is why nothing sealed or removed can be reached from a screen, the service or an export.
 
-WIREROOM adds a few filter fields of its own: `wr.item` (evidence item), `wr.conv` (conversation), `wr.addr`, `wr.src`, `wr.dst` (shown address) and `wr.proto` (protocol column). `frame.number` is always the original packet number.
+WIREROOM adds a few filter fields of its own: `wr.item` (evidence item), `wr.conv` (conversation), `wr.addr`, `wr.src`, `wr.dst` (shown address), `wr.proto` (protocol column) and `wr.app` (protocol of the whole conversation). `frame.number`, `tcp.stream` and `udp.stream` are the numbers Wireshark gives for the original file.
 
 Evidence and results are in `wireroom-data`, next to the repository folder. Everything under a case's `derived` folder can be deleted and rebuilt.
 
@@ -85,6 +85,7 @@ This is a demonstration. Before anyone uses something like it on real evidence, 
 
 - The authority lock knows devices by hardware or network address. It cannot tell accounts apart on a shared device.
 - Removing content also removes names in DNS, TLS and DHCP. Some authorities may allow more.
+- The confidence in a device match is a rule of thumb, not a probability. Both sides of the evidence are always shown.
 - Names given by devices and servers can be wrong or faked. The app shows where each name came from.
 - Encrypted content is readable only with keys that came with the evidence. There is no password cracking and no live capture.
 - Hardware address vendors, locations and reputations are not looked up, because the app has no network.
