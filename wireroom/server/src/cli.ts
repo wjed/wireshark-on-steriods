@@ -53,6 +53,13 @@ async function aiTest(id: string) {
     ["Which web requests carried a cookie that contains hl_uid?", 'http.cookie contains "hl_uid"'], ["Show packets over 1400 bytes that went to 203.0.113.80.", "frame.len > 1400 && ip.dst == 203.0.113.80"], ["Show connection resets.", "tcp.flags.reset == 1"], ["Who contacted sync.northpier-cloud.example?", "ip.dst == 198.51.100.77"],
     ["What did the laptop do on the shared office Wi-Fi between 10 and 11 in the morning?", 'ip.addr == 10.77.0.58 && frame.time >= "2026-03-05 10:00:00" && frame.time < "2026-03-05 11:00:00"'], ["Was the design file copied over FTP? Show the transfer.", "ftp-data"], ["Show all emails with the subject Invoice question.", 'imf.subject contains "Invoice question"'],
   ];
+  // Asked only after the instructions were final, so that they could not be written to fit.
+  const FRESH: [string, string][] = [
+    ["What did the laptop receive on Monday afternoon between 13:00 and 14:00?", 'ip.dst == 10.20.10.31 && frame.time >= "2026-03-02 13:00:00" && frame.time < "2026-03-02 14:00:00"'], ["Show all TLS handshakes that name drop.graypier.example.", 'tls.handshake.extensions_server_name == "drop.graypier.example"'],
+    ["Show web requests with the POST method.", 'http.request.method == "POST"'], ["Which machines asked for an address with DHCP?", "dhcp"], ["What went from the relay server 203.0.113.80 to 192.0.2.150?", "ip.src == 203.0.113.80 && ip.dst == 192.0.2.150"], ["Show traffic on port 25.", "tcp.port == 25"],
+    ["What did the backup server 10.20.1.30 send on March 7?", 'ip.src == 10.20.1.30 && frame.time >= "2026-03-07 00:00:00" && frame.time < "2026-03-08 00:00:00"'], ["Show everything in the relay server capture.", 'wr.item == "C"'], ["Show the login to the web mail.", 'http.request.uri contains "login"'], ["Which packets mention the file KB-7_sensor_head_design.zip in an FTP command?", 'ftp.request.arg contains "KB-7_sensor_head_design.zip"'],
+  ];
+  if (process.argv.includes("--fresh")) QUESTIONS.splice(0, QUESTIONS.length, ...FRESH);
   const t0 = performance.now();
   await ai.start();
   console.log("model ready after", ((performance.now() - t0) / 1000).toFixed(0), "s:", (await ai.status()).model);

@@ -44,6 +44,7 @@ export async function start() {
   problem = cardInUse();
   if (problem) throw new CaseError(problem);
   if (!c.program || !fs.existsSync(c.program)) throw new CaseError("The model program named in ai.json is not there.");
+  clearLeftover(c.program);
   state = "starting";
   const port = c.port ?? 4782;
   if (await taken(port)) { state = "stopped"; throw new CaseError(`Port ${port} is in use, so the model was not started.`); }
@@ -51,6 +52,7 @@ export async function start() {
   base = `http://127.0.0.1:${port}`;
   const p = spawn(c.program, [...(c.args ?? []), "--host", "127.0.0.1", "--port", String(port), "--api-key", key], { stdio: "ignore", windowsHide: true });
   child = p;
+  if (p.pid) fs.writeFileSync(PID, String(p.pid));
   p.on("error", (e) => { problem = e.message; });
   p.on("exit", () => { if (child === p) { child = null; state = "stopped"; } });
   for (let i = 0; i < 480 && child === p; i++) {
@@ -61,7 +63,17 @@ export async function start() {
   throw new CaseError(problem || "The model did not start.");
 }
 const taken = (port: number) => new Promise<boolean>((r) => { const s = net.connect(port, "127.0.0.1", () => { s.destroy(); r(true); }); s.on("error", () => r(false)); });
-export function stop() { if (idle) clearTimeout(idle); child?.kill(); child = null; state = "stopped"; return { ok: true }; }
+const PID = path.join(DATA, "ai.pid");
+/** If the service was closed the hard way, its model may still hold the graphics card. Stops that one process and no other. */
+function clearLeftover(program: string) {
+  try {
+    const pid = Number(fs.readFileSync(PID, "utf8")), exe = path.basename(program).toLowerCase();
+    const row = execFileSync("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true, timeout: 5000 }).toLowerCase();
+    if (pid && row.startsWith(`"${exe}"`)) process.kill(pid);
+  } catch { /* nothing left over */ }
+  fs.rmSync(PID, { force: true });
+}
+export function stop() { if (idle) clearTimeout(idle); child?.kill(); if (child) fs.rmSync(PID, { force: true }); child = null; state = "stopped"; return { ok: true }; }
 /** Gives the graphics card back when nobody asks anything. */
 function rest() { if (idle) clearTimeout(idle); idle = setTimeout(stop, (config()?.idleMinutes ?? 15) * 60_000); }
 
@@ -72,7 +84,7 @@ async function chat(messages: Message[], schema: object, tokens = 3000): Promise
   if (!c.url && state !== "ready") await start();
   rest();
   const r = await fetch(`${c.url ? local(c.url) : base}/v1/chat/completions`, {
-    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key || "none"}` }, signal: AbortSignal.timeout(180_000),
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key || "none"}` }, signal: AbortSignal.timeout(240_000),
     body: JSON.stringify({ model: c.name, messages, temperature: 0.1, max_tokens: tokens, response_format: { type: "json_schema", json_schema: { name: "answer", strict: true, schema } }, ...(c.thinking ?? {}) }),
   }).catch((e) => { throw new CaseError(`The model did not answer: ${e.message}`); });
   if (!r.ok) throw new CaseError(`The model answered with an error: ${(await r.text()).slice(0, 200)}`);
@@ -88,8 +100,9 @@ Rules:
 - Use only these fields: ${FIELDS.filter((f) => !f.field.startsWith("_ws") && f.type !== "flag").map((f) => f.field).join(", ")}, ip.addr, tcp.port, udp.port, eth.addr, frame.len, frame.time.
 - Protocol names work alone: dns, http, tls, ftp, smtp, sip, rtp, arp, dhcp, icmp.
 - Operators: == != > < >= <= contains matches && || ! and sets like tcp.port in {80, 443}. Text goes in double quotes. Addresses do not.
-- Times are UTC and written like frame.time >= "2026-01-31 18:00:00" && frame.time < "2026-02-01 06:00:00". Use the calendar below for weekdays. A night runs from 18:00 to 06:00 the next day, unless the question says otherwise.
-- "sent" by a device means ip.src == its address. "received" means ip.dst.
+- Times are UTC and written like frame.time >= "2026-01-31 18:00:00" && frame.time < "2026-02-01 06:00:00". Use the calendar below for weekdays. A night runs from 18:00 to 06:00 the next day, unless the question says otherwise. If a weekday is in the calendar more than once, take the one with an event from the list of events, and name the date in "reading".
+- Direction: if the question says sent, send or sends, use ip.src == the sender. If it says received, use ip.dst. Only for do, did, between or everything use ip.addr, which is both directions. "Who contacted X" means ip.dst == X.
+- Useful forms: readable passwords: ftp.request.command == "PASS" || urlencoded-form.key == "password" || http.authbasic. A file sent over FTP: ftp-data. TCP flags: tcp.flags.reset == 1, tcp.flags.syn == 1. A name in TLS: tls.handshake.extensions_server_name.
 - wr.item == "A" limits to one evidence item. Use it only if the question names an item or its place.
 - Do not add conditions the question does not ask for.
 - A device can have a different address in each item. Use all of them, joined with ||, unless the question names one place.
@@ -106,7 +119,7 @@ async function context(c: Case): Promise<string> {
   const others = await c.facts.rows<{ item: number; ip: string }>(`SELECT item, ip FROM hosts WHERE local AND name<>'' ORDER BY packets_out DESC LIMIT 45`);
   for (const o of others) { const n = names(o.item, o.ip); if (!devices.has(n)) devices.set(n, new Set([`${o.ip} in item ${c.letterOf(o.item)}`])); }
   const main = [...devices][0]?.[0];
-  return `<case>\nQuestion of the case: ${c.info.question}\n${items.join("\n")}\nCalendar (UTC): ${days.join(", ")}\n${main ? `"This laptop" or "the laptop" means ${main}.\n` : ""}Devices:\n${[...devices].map(([n, d]) => `${n}: ${[...d].join(", ")}`).join("\n")}\nServers that matter:\n${[...servers].map(([n, ip]) => `${n}: ${ip}`).join("\n")}\nAccounts: ${[...new Set(a.accounts.filter((x) => x.clear || x.service === "Phone").map((x) => `${x.user} (${x.service})`))].join(", ")}\nFiles: ${[...new Set(a.files.filter((x) => x.size > 1e5).map((x) => x.name))].slice(0, 12).join(", ")}\n</case>`;
+  return `<case>\nQuestion of the case: ${c.info.question}\n${items.join("\n")}\nCalendar (UTC): ${days.join(", ")}\n${main ? `"This laptop" or "the laptop" means ${main}.\n` : ""}Devices:\n${[...devices].map(([n, d]) => `${n}: ${[...d].join(", ")}`).join("\n")}\nServers that matter:\n${[...servers].map(([n, ip]) => `${n}: ${ip}`).join("\n")}\nEvents (UTC):\n${a.story.map((e) => `${clock(e.time)} ${e.title}`).join("\n")}\nAccounts: ${[...new Set(a.accounts.filter((x) => x.clear || x.service === "Phone").map((x) => `${x.user} (${x.service})`))].join(", ")}\nFiles: ${[...new Set(a.files.filter((x) => x.size > 1e5).map((x) => x.name))].slice(0, 12).join(", ")}\n</case>`;
 }
 
 export async function ask(c: Case, question: string) {
@@ -114,17 +127,24 @@ export async function ask(c: Case, question: string) {
   if (!c.analysis) throw new CaseError("The evidence has not been analyzed yet.");
   const start = performance.now(), tries: { filter: string; problem: string }[] = [];
   const messages: Message[] = [{ role: "system", content: `${GUIDE}\n\n${await context(c)}` }, { role: "user", content: question }];
+  let empty: any = null;
   for (let n = 0; n < 3; n++) {
     const r = await chat(messages, FILTER_SCHEMA), filter = String(r.filter ?? "").trim().slice(0, 2000);
     let wrong = filter ? "" : "The filter was empty.";
     if (!wrong) try { const p = plan(filter, c.names); wrong = p.engine ? await checkFilter(p.engine) : ""; } catch (e) { wrong = (e as Error).message; }
     tries.push({ filter, problem: wrong });
     if (!wrong) {
-      const thought = performance.now() - start;
-      return { question, filter, reading: String(r.reading ?? "").slice(0, 400), tries, answer: await answer(c, filter), seconds: +(thought / 1000).toFixed(1), model: config()!.name };
+      const seconds = +((performance.now() - start) / 1000).toFixed(1), found = await answer(c, filter), done = { question, filter, reading: String(r.reading ?? "").slice(0, 400), tries, answer: found, seconds, model: config()!.name };
+      if (found.packets || empty) return found.packets ? done : empty;
+      // Valid, but nothing matches. That may be the answer, or the filter asks for too much. Let the model look once more.
+      empty = done;
+      tries[tries.length - 1].problem = "Valid, but no packet matches.";
+      messages.push({ role: "assistant", content: JSON.stringify(r) }, { role: "user", content: "Wireshark accepts that filter, but no packet matches it. If a condition was not in the question, or a value was guessed, remove it and use a broader filter. Reply with JSON again." });
+      continue;
     }
     messages.push({ role: "assistant", content: JSON.stringify(r) }, { role: "user", content: `Wireshark refused that filter: ${wrong}\nCorrect it and reply with JSON again.` });
   }
+  if (empty) return empty;
   return { question, filter: "", reading: "", tries, answer: null, seconds: +((performance.now() - start) / 1000).toFixed(1), model: config()!.name };
 }
 
@@ -187,7 +207,7 @@ export async function draft(c: Case, ref: string) {
   return d;
 }
 
-const WORDS: Record<string, string> = { one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10", eleven: "11", twelve: "12", twenty: "20", thirty: "30", forty: "40", fifty: "50", hundred: "100", thousand: "1000", million: "1000000", dozen: "12" };
+const WORDS: Record<string, string> = { one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10", eleven: "11", twelve: "12", thirteen: "13", fourteen: "14", fifteen: "15", sixteen: "16", seventeen: "17", eighteen: "18", nineteen: "19", twenty: "20", thirty: "30", forty: "40", fifty: "50", sixty: "60", seventy: "70", eighty: "80", ninety: "90", hundred: "100", thousand: "1000", million: "1000000", dozen: "12" };
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
 /** Compares every number, time and name in a claim with the facts it cites. Anything that is not there sinks it. */
@@ -212,7 +232,9 @@ export function verifyClaim(claim: { text: string; facts: string[] }, facts: Fac
   for (const m of text.matchAll(/\d+(?:[.-]\d+)*/g)) if (!has(m[0]) && !low.includes(m[0].length > 6 ? m[0] : "\0")) return out(`The number ${m[0]} is not in the facts it cites.`);
   for (const m of text.matchAll(/\b[a-z]+\b/g)) if (WORDS[m[0]] && !(m[0] === "one" || m[0] === "two" && /two (computers|machines|devices|hosts)/.test(text)) && !low.includes(m[0]) && !has(WORDS[m[0]])) return out(`The number "${m[0]}" is not in the facts it cites.`);
   // A quoted unit has to belong to its number: "48 GB" does not follow from "48 MB".
-  for (const m of claim.text.matchAll(/(\d[\d,.]*)\s*(bytes|kb|mb|gb|seconds?|minutes?|hours?|days?|times|packets|lookups|machines|addresses|ports|doors|characters)\b/gi)) if (!new RegExp(`${m[1].replace(/[.,]/g, "[.,]?")}\\s*(different\\s+)?${m[2].replace(/s$/i, "")}`, "i").test(source)) return out(`"${m[0]}" is not what the facts say.`);
+  for (const m of claim.text.matchAll(/(\d[\d,.]*)\s*(bytes|kb|mb|gb|seconds?|minutes?|hours?|days?|times|packets|lookups|machines|addresses|ports|doors|characters)\b/gi)) if (!new RegExp(`${m[1].replace(/[.,]/g, "[.,]?")}\\s*(?:[a-z-]+\\s+){0,2}${m[2].replace(/s$/i, "")}`, "i").test(source)) return out(`"${m[0]}" is not what the facts say.`);
+  const vague = /\b(immediately|shortly|soon|suddenly|quickly|probably|likely|possibly|suggests?|indicates?|intended|deliberately|secretly|in order to)\b/i.exec(claim.text);
+  if (vague && !low.includes(vague[0].toLowerCase())) return out(`"${vague[0]}" is a judgment the facts do not make.`);
   if (/\b(guilty|criminal|crime|stole|stolen|thief|illegal|hacker|malicious|suspect)\b/i.test(claim.text) && !/\b(guilty|criminal|crime|stole|stolen|thief|illegal|hacker|malicious|suspect)\b/i.test(source)) return out("It judges. The packets do not.");
   return out("");
 }

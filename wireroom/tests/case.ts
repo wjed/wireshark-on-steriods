@@ -65,7 +65,7 @@ export async function caseTests(id: string, truthFile: string, full: boolean) {
     for (const b of partBytes(D)) for (const s of ["example", "GET ", "Host:"]) assert.equal(b.indexOf(s), -1, s);
   });
   await check("nothing readable of uncovered people is left in item B", async () => {
-    const mine = B.authority.devices![0], cookie = (await c.facts.one<{ v: string }>(`SELECT any_value(http_cookie) v FROM packets WHERE item=${B.id} AND http_cookie LIKE '%visitor=%' AND http_host NOT LIKE '%mail%'`)).v;
+    const mine = B.authority.devices![0], cookie = (await c.facts.one<{ v: string }>(`SELECT any_value(http_cookie) v FROM packets WHERE item=${B.id} AND regexp_matches(http_cookie, '(visitor|uid)=') AND http_host NOT LIKE '%mail%'`)).v;
     let hidden = 0;
     for (const p of B.split!.parts) readCapture(path.join(c.partDir(B), p.file), (k) => {
       const macs = [k.data.toString("hex", 0, 6), k.data.toString("hex", 6, 12)];

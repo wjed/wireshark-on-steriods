@@ -1,0 +1,94 @@
+# WIREROOM
+
+One app that takes a case team's raw network captures and carries them to a finished explanation in which every statement leads back to the packets that prove it.
+
+**Demonstration software. Not affiliated with or endorsed by any government agency. Synthetic data.** Built on the Wireshark engine. Not affiliated with the Wireshark Foundation.
+
+## Start
+
+Double-click `WIREROOM.cmd`. The first start builds the app, generates the demonstration evidence and works through it. That takes a few minutes and needs a network once, for the npm packages. After that it works with the cable pulled.
+
+You need Windows 10 or 11, Wireshark 4.6 or later, Node.js 22 or later, Python 3 with numpy, Git for Windows (its `openssl` is used once) and Microsoft Edge (for the PDF).
+
+The demonstration script is in [docs/DEMO.md](docs/DEMO.md).
+
+## What it does
+
+| | |
+|---|---|
+| **Case board** | Where each piece of evidence is, who has it, what was found in plain words, and questions to the analyst |
+| **Intake** | Hashes each file before anything else, stores a checked read-only copy, keeps a custody log in which every entry contains the hash of the one before. Catches duplicates, cut-off files and wrong clocks |
+| **Authority lock** | Packets outside the authorized dates are sealed. If only addressing may be read, content is removed before decoding. If an order covers certain devices, everyone else's content stays hidden. The rules are in [policy/authority-rules.json](policy/authority-rules.json). They are demonstration rules, not legal advice |
+| **What happened** | The few events that matter, in time order, each with its proof |
+| **Overview** | Charts that build themselves. Every bar is a filter |
+| **Explore** | All captures of a case in one list, Wireshark display filters, decoded tree with bytes, streams, export to Wireshark, CSV and Splunk |
+| **Alerts** | Each says what it saw, what its limit was, and which innocent explanation could fit |
+| **Link graph** | Devices, servers, accounts and files across all captures, with a replay |
+| **Who and what** | A page for each device, address, name, account and file, and evidence for and against two devices being the same |
+| **Case file** | Pins, review, a report as web page and PDF, and "Check again" |
+
+## How it works
+
+```
+captures -> intake     hash, copy, custody log
+         -> splitter   authority lock, by pair of hosts, keeps the original packet numbers
+         -> tshark     one per part, on all cores -> facts in DuckDB
+
+questions, charts, graph, detectors  <- DuckDB
+packet detail, streams, files        <- sharkd, on a small slice cut for that click
+```
+
+The splitter is the only code that reads an evidence file after it has been stored, apart from hashing. Everything else works on the parts it writes. That is why nothing sealed or removed can be reached from a screen, the service or an export.
+
+WIREROOM adds a few filter fields of its own: `wr.item` (evidence item), `wr.conv` (conversation), `wr.addr`, `wr.src`, `wr.dst` (shown address) and `wr.proto` (protocol column). `frame.number` is always the original packet number.
+
+Evidence and results are in `wireroom-data`, next to the repository folder. Everything under a case's `derived` folder can be deleted and rebuilt.
+
+## Tests
+
+```
+node tools/build.mjs
+node dist/tests.mjs unit     seconds
+node dist/tests.mjs case     a small case end to end: filters by both routes, sealing, tampering, the service
+node dist/tests.mjs full     both finished demonstration cases against their truth files, and the speed limits
+node dist/tests.mjs split    split against unsplit on Wireshark's own samples
+```
+
+What splitting changes is in [docs/SPLIT.md](docs/SPLIT.md). Changes to Wireshark's own files are in [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md).
+
+## The optional local model
+
+WIREROOM is complete without it. With a model on the same PC you can ask in plain words, and have findings drafted. The model proposes a filter, the engine checks it, and code works out the answer. In a draft, code compares every number, time and name with the facts the model cites and drops what does not match. A person has to accept a draft before it can reach a report.
+
+Put an `ai.json` in `wireroom-data`. Either name a program to start:
+
+```json
+{ "name": "...", "maker": "...", "license": "...", "program": "C:/path/llama-server.exe", "port": 4782, "args": ["--model", "C:/path/model.gguf", "--ctx-size", "12288", "--jinja"] }
+```
+
+or a server that is already running on this PC, with an OpenAI-style API: `{ "name": "...", "maker": "...", "url": "http://127.0.0.1:8080" }`. Addresses on other machines are refused.
+
+## What real use would still need
+
+This is a demonstration. Before anyone uses something like it on real evidence, at least this is missing:
+
+- Logins, roles tied to people, and access control. The role switch here is for showing, not for security
+- Security accreditation and an independent security test
+- Approved encryption for evidence at rest, and key management
+- Backups, retention and disposal rules
+- Legal review of the authority rules, and of every sentence a report can contain
+- A custody log that is countersigned or stored somewhere its keeper cannot rewrite
+- Validation of the detectors on real, labeled traffic
+- Work by several people on several PCs
+
+## Known limits
+
+- The authority lock knows devices by hardware or network address. It cannot tell accounts apart on a shared device.
+- Removing content also removes names in DNS, TLS and DHCP. Some authorities may allow more.
+- Names given by devices and servers can be wrong or faked. The app shows where each name came from.
+- Encrypted content is readable only with keys that came with the evidence. There is no password cracking and no live capture.
+- Hardware address vendors, locations and reputations are not looked up, because the app has no network.
+
+## License
+
+GPL-2.0-or-later, like Wireshark. See `COPYING` in the main folder. The page also contains Apache ECharts (Apache 2.0), which can be combined with this code under version 3 of the GPL. React, DuckDB and Graphology are MIT. The fonts Rajdhani, Inter and IBM Plex Mono are under the SIL Open Font License. "Wireshark" is a registered trademark of the Wireshark Foundation.
