@@ -343,6 +343,11 @@ export class Case extends EventEmitter {
     work.fraction = 1;
     push();
     const storeStart = performance.now();
+    // Conversations get new numbers now, so whatever was made from the old ones goes.
+    for (const t of ["zeek", "flow_out", "flow_ref"]) await this.facts.run(`DELETE FROM ${t}`);
+    this.remove("meta", "zeek");
+    for (const r of this.all("flowrun")) this.remove("flowrun", r.id);
+    fs.rmSync(path.join(this.dir, "derived", "flows"), { recursive: true, force: true });
     await this.facts.loadItem(item.id, split.indexFile, sorted.map((p) => path.join(dir, `${p.file}.tsv`)));
     for (const p of split.parts) fs.rmSync(path.join(dir, `${p.file}.tsv`), { force: true });
     fs.rmSync(split.indexFile, { force: true });

@@ -57,7 +57,7 @@ export function inNet(ip: any, net: string): boolean {
   const n = bits === undefined ? 32 : +bits;
   return n === 0 || (a >>> (32 - n)) === (b >>> (32 - n));
 }
-export const isPrivate = (ip: any) => ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16"].some((n) => inNet(ip, n)) || /^(f[cd]|fe80)/i.test(str(ip));
+export const isPrivate = (ip: any) => ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "0.0.0.0/8", "224.0.0.0/4", "255.255.255.255/32"].some((n) => inNet(ip, n)) || /^(f[cdf][0-9a-f]{0,2}:|fe80:|::1$)/i.test(str(ip));
 const entropy = (v: any) => { const s = str(v), n = new Map<string, number>(); for (const c of s) n.set(c, (n.get(c) ?? 0) + 1); let e = 0; for (const x of n.values()) e -= (x / s.length) * Math.log2(x / s.length); return Math.round(e * 1000) / 1000; };
 
 /** name: [what it does, how]. The help on the page is made from this list. */
@@ -67,7 +67,7 @@ export const FUNCTIONS: Record<string, [string, (args: any[], r: Rec, env: Env) 
   redact: ["redact(x, keep): stars for all but the last keep characters", ([v, k = 0]) => { const s = str(v); return "*".repeat(Math.max(0, s.length - k)) + (k ? s.slice(-k) : ""); }],
   maskip: ["maskip(ip): the last number of an IPv4 address becomes 0", ([v]) => str(v).replace(/^(\d+\.\d+\.\d+)\.\d+$/, "$1.0")],
   cidr: ["cidr(ip, '10.0.0.0/8'): is the address inside this network?", ([ip, n]) => inNet(ip, str(n))],
-  isPrivate: ["isPrivate(ip): is it an inside address?", ([v]) => isPrivate(v)],
+  isPrivate: ["isPrivate(ip): does it stay inside a network (private, local, broadcast or multicast address)?", ([v]) => isPrivate(v)],
   name: ["name(ip): the name this capture gives the address, or the address", ([ip], r, env) => env.names?.(str(r.item), str(ip)) ?? ip],
   entropy: ["entropy(x): how random the text looks, in bits per character", ([v]) => entropy(v)],
   lower: ["lower(x)", ([v]) => str(v).toLowerCase()], upper: ["upper(x)", ([v]) => str(v).toUpperCase()],

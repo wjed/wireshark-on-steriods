@@ -182,6 +182,12 @@ function compare(field: string, op: string, v: Value, names: Names): string {
     if (op !== "==") throw new FilterError("wr.app can only be compared with ==.");
     return `(conv IN (SELECT conv FROM convs WHERE app = ${quote(v.text)}))`;
   }
+  if (field === "wr.out") {                 // the packets behind one record that came out of a pipeline
+    const m = /^(\d{8,20})\/(\d{1,9})$/.exec(v.text);
+    if (op !== "==" || !m) throw new FilterError('Write wr.out == "run/record".');
+    const r = `SELECT src FROM flow_ref WHERE run=${quote(m[1])} AND n=${m[2]}`, k = `(SELECT any_value(kind) FROM flow_out WHERE run=${quote(m[1])})`;
+    return `CASE WHEN ${k} = 'packets' THEN id IN (${r}) WHEN ${k} = 'conversations' THEN conv IN (${r}) ELSE conv IN (SELECT z.conv FROM zeek z WHERE z.id IN (${r})) END`;
+  }
   if (field === "wr.expert") {              // one message of Wireshark's expert, word for word
     if (op !== "==") throw new FilterError("wr.expert can only be compared with ==.");
     return `COALESCE(list_contains(string_split(expert, ${quote(SEP)}), ${quote(v.text)}), false)`;

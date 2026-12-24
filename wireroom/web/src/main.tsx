@@ -22,10 +22,13 @@ import { Alerts } from "./screens/alerts.tsx";
 import { Graph } from "./screens/graph.tsx";
 import { Entities } from "./screens/entities.tsx";
 import { CaseFile } from "./screens/casefile.tsx";
+import { Pipeline } from "./screens/pipeline.tsx";
+import { Trace } from "./screens/trace.tsx";
+import { Zeek } from "./screens/zeek.tsx";
 import { About, Compare } from "./screens/about.tsx";
 
 const SCREENS: [id: string, label: string, view: (() => React.ReactNode) | null, group: number][] = [
-  ["explore", "Packets", null, 0], ["overview", "Overview", Overview, 1], ["alerts", "Alerts", Alerts, 1], ["story", "What happened", Story, 1], ["graph", "Link graph", Graph, 1], ["entities", "Who and what", Entities, 1],
+  ["explore", "Packets", null, 0], ["zeek", "Zeek logs", Zeek, 0], ["pipeline", "Pipeline", Pipeline, 0], ["trace", "Trace", Trace, 0], ["overview", "Overview", Overview, 1], ["alerts", "Alerts", Alerts, 1], ["story", "What happened", Story, 1], ["graph", "Link graph", Graph, 1], ["entities", "Who and what", Entities, 1],
   ["board", "Case board", Board, 2], ["intake", "Intake", Intake, 2], ["casefile", "Case file", CaseFile, 2],
 ];
 const MORE: [string, string, () => React.ReactNode][] = [["compare", "Old way, new way", Compare], ["about", "About", About]];
@@ -48,6 +51,7 @@ function App({ boot }: { boot: any }) {
   const screen = (id: string) => ({ run: () => go(id) });
   useCommands({
     "file.open": { run: () => setOpening([]) }, "file.case": { run: () => setOpen(true) }, "file.add": { run: () => { setRole("intake"); go("intake"); } }, "file.objects": { run: () => go("entities", { kind: "file" }), off: !c.data }, palette: { run: () => setPalette(true) },
+    "transform.pipeline": screen("pipeline"), ...(boot.zeek ? { "transform.zeek": screen("zeek") } : {}),
     "case.board": screen("board"), "case.intake": screen("intake"), "case.story": screen("story"), "case.overview": screen("overview"), "case.graph": screen("graph"), "case.entities": screen("entities"), "case.casefile": screen("casefile"), "case.alerts": screen("alerts"), "case.assistant": { run: () => win({ id: "ask", title: "Ask in Plain Words", w: 640, h: 420, body: <div className="scrollbox" style={{ padding: 12 }}><Assistant /></div> }), off: !model || !c.data?.analysis, why: "No local model is set up on this PC" },
     "help.keys": { run: () => win({ id: "keys", title: "Keyboard Shortcuts", w: 620, h: 620, body: <Keys /> }) }, "help.compare": screen("compare"), "help.about": screen("about"),
   });
@@ -71,8 +75,8 @@ function App({ boot }: { boot: any }) {
     <div className="top"><a className="brand" href={caseId ? href(caseId, "explore") : "#/"} title={brand.tagline}><span dangerouslySetInnerHTML={{ __html: boot.emblem }} />{brand.name}</a><MenuBar menus={bar} /><span className="grow title ell">{c.data ? label(c.data.info) : ""}</span>
       {c.data && c.data.phase !== "idle" && <span className="tag" style={{ borderColor: "var(--yellow)" }}>{c.data.phase === "working" ? "PROCESSING" : "ANALYZING"}</span>}
       <button className="btn small quiet" title="Find any command" onClick={() => setPalette(true)}>Commands <kbd>Ctrl+K</kbd></button><input aria-label="Your name" title="Goes into the custody log as you type it. This demonstration has no logins." placeholder="Your name" defaultValue={getPerson()} onChange={(e) => setPerson(e.target.value)} style={{ width: 110, padding: "2px 7px" }} /><select aria-label="Role" title="What you may do depends on your role" value={role} onChange={(e) => setRole(e.target.value as Role)}>{Object.entries(boot.roles).map(([k, v]) => <option key={k} value={k}>{v as string}</option>)}</select></div>
-    <nav aria-label="Views">{SCREENS.map(([id, text, , group], i) => <span key={id} style={{ display: "contents" }}>{i > 0 && SCREENS[i - 1][3] !== group && <i />}<a href={id === "explore" ? packets.current : href(caseId, id)} aria-current={route.screen === id ? "page" : undefined}>{text}{badge[id] ? <span className={`tag ${id === "alerts" ? "serious" : ""}`}>{badge[id]}</span> : null}</a></span>)}</nav>
-    <main className={["explore", "graph"].includes(route.screen) ? "full" : ""}>{c.error ? <div className="error">{c.error}</div> : c.data ? <><Explore key={caseId} active={on} onOpen={(f) => setOpening(f ?? [])} />{!on && Screen && <Screen key={`${caseId}/${route.screen}`} />}</> : <Empty>{cases && !cases.length ? <>Nothing is open yet. <button className="btn main" onClick={() => setOpening([])}>Open a capture</button> <button className="btn" onClick={() => setOpen(true)}>Start a case</button></> : "Loading..."}</Empty>}</main>
+    <nav aria-label="Views">{SCREENS.filter((x) => x[0] !== "zeek" || boot.zeek).map(([id, text, , group], i) => <span key={id} style={{ display: "contents" }}>{i > 0 && SCREENS.filter((x) => x[0] !== "zeek" || boot.zeek)[i - 1][3] !== group && <i />}<a href={id === "explore" ? packets.current : href(caseId, id)} aria-current={route.screen === id ? "page" : undefined}>{text}{badge[id] ? <span className={`tag ${id === "alerts" ? "serious" : ""}`}>{badge[id]}</span> : null}</a></span>)}</nav>
+    <main className={["explore", "graph", "zeek", "pipeline", "trace"].includes(route.screen) ? "full" : ""}>{c.error ? <div className="error">{c.error}</div> : c.data ? <><Explore key={caseId} active={on} onOpen={(f) => setOpening(f ?? [])} />{!on && Screen && <Screen key={`${caseId}/${route.screen}`} />}</> : <Empty>{cases && !cases.length ? <>Nothing is open yet. <button className="btn main" onClick={() => setOpening([])}>Open a capture</button> <button className="btn" onClick={() => setOpen(true)}>Start a case</button></> : "Loading..."}</Empty>}</main>
     <div className="mark foot" style={mark}>{brand.marking.text}<small>{quick ? brand.disclaimer.replace(/ ?Synthetic data\.?/, "") : brand.disclaimer}</small></div>
     {wins.map((w) => <FloatWindow key={`${w.id}/${w.n}`} win={w} z={w.z} close={() => shut(w.id)} front={() => { if (w.z !== z.current) front(w.id); }} />)}
     {toast && <div className={`toast ${toast.bad ? "bad" : ""}`} role="status">{toast.text}</div>}{palette && <Palette close={() => setPalette(false)} />}{opening && <OpenDialog files={opening} onClose={() => setOpening(null)} opened={async (id) => { await loadCases(); setOpening(null); location.hash = href(id, "explore"); }} />}{open && <NewCase cases={cases} removed={async (id) => { await loadCases(); if (id === caseId) location.hash = "#/"; }} onClose={() => { setApiRole(role); setOpen(false); }} done={async (id) => { await loadCases(); setRole("intake"); location.hash = href(id, "intake"); setOpen(false); }} />}

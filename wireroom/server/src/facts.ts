@@ -78,6 +78,10 @@ export class Facts {
       flag TINYINT, decoded BOOLEAN, conv INTEGER, src VARCHAR, dst VARCHAR, sport INTEGER, dport INTEGER, ${columns})`);
     // Values beyond the first, for the few packets where one field appears more than once.
     await this.run(`CREATE TABLE IF NOT EXISTS more (id BIGINT, field VARCHAR, value VARCHAR)`);
+    // What Zeek and the pipeline make out of the packets.
+    await this.run(`CREATE TABLE IF NOT EXISTS zeek (id BIGINT, item INTEGER, part SMALLINT, log VARCHAR, ts BIGINT, uid VARCHAR, conv INTEGER, num INTEGER, json VARCHAR)`);
+    await this.run(`CREATE TABLE IF NOT EXISTS flow_out (run VARCHAR, kind VARCHAR, n INTEGER, route VARCHAR, output VARCHAR, json VARCHAR)`);
+    await this.run(`CREATE TABLE IF NOT EXISTS flow_ref (run VARCHAR, n INTEGER, src BIGINT)`);
     // The analysis fills this one. It has to exist before, because lists show host names.
     await this.run(`CREATE TABLE IF NOT EXISTS hosts (item INTEGER, ip VARCHAR, mac VARCHAR, local BOOLEAN, name VARCHAR)`);
   }

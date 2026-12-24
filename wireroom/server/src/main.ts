@@ -16,6 +16,8 @@ import { followStream, packetDetail, refsFor, writeMixed } from "./slices.ts";
 import { coloringRules, statistics } from "./stats.ts";
 import { entities, entityPage, exportRows, findPacket, graph, minimap, overview, packetList, positionOf } from "./views.ts";
 import * as ai from "./ai.ts";
+import { catalog, preview, runFile, runFlow, runRecords, sources } from "./flows.ts";
+import { startZeek, trace, zeekLine, zeekLines, zeekStatus, zeekVersion } from "./zeek.ts";
 
 const TOKEN = crypto.randomBytes(24).toString("hex");
 const WEB = path.join(ROOT, "dist", "web");
@@ -61,7 +63,7 @@ const file = (x: Ctx, data: Buffer | string, type: string, name = "") => {
 };
 
 on("GET", "/boot", async () => ({
-  brand, rules, colors: coloringRules(), roles: ROLES, stages: STAGES, detectors: DETECTORS, cores: CORES, engine: { version: engineVersion(), wireshark: fs.existsSync(tool("Wireshark")) }, deliveries: deliveries().map(({ folder: _, ...d }) => d),
+  brand, rules, zeek: zeekVersion(), colors: coloringRules(), roles: ROLES, stages: STAGES, detectors: DETECTORS, cores: CORES, engine: { version: engineVersion(), wireshark: fs.existsSync(tool("Wireshark")) }, deliveries: deliveries().map(({ folder: _, ...d }) => d),
   version: JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version, measured: readJson(path.join(ROOT, "docs", "measured.json")), emblem: fs.readFileSync(path.join(ROOT, "brand", brand.emblem), "utf8"),
 }));
 const readJson = (f: string) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
@@ -157,6 +159,18 @@ on("GET", "/complete", async (x) => { const s = q(x, "start").toLowerCase(); ret
 on("GET", "/cases/:id/packet/:item/:num", async (x) => packetDetail(await openCase(x.p[0]), x.p[1], Number(x.p[2]) | 0, q(x, "whole") === "1"));
 on("GET", "/cases/:id/follow/:item/:num/:kind", async (x) => { if (!/^[A-Z0-9]{2,12}$/i.test(x.p[3])) throw new CaseError("There is no such stream."); return followStream(await openCase(x.p[0]), x.p[1], Number(x.p[2]) | 0, x.p[3]); });
 on("GET", "/cases/:id/check", async (x) => { const c = await openCase(x.p[0]), f = q(x, "filter"); const { plan } = await import("./filter.ts"); const p = plan(f, c.names); const problem = p.engine ? await checkFilter(p.engine) : ""; return { ok: !problem, problem, by: p.engine ? (p.sql === "true" ? "engine" : "both") : "database" }; });
+on("GET", "/cases/:id/zeek", async (x) => zeekStatus(await openCase(x.p[0])));
+on("POST", "/cases/:id/zeek", async (x) => { need(x.role, ["analysis", "review"], "run Zeek"); void startZeek(await openCase(x.p[0]), x.role).catch(() => {}); return { ok: true }; });
+on("GET", "/cases/:id/zeek/lines", async (x) => zeekLines(await openCase(x.p[0]), q(x, "log"), q(x, "filter"), q(x, "search"), int(x, "offset", 0, 1e9), int(x, "limit", 100, 1000), int(x, "conv", 0, 2e9)));
+on("GET", "/cases/:id/zeek/line/:line", async (x) => zeekLine(await openCase(x.p[0]), Number(x.p[1]) | 0));
+on("GET", "/cases/:id/trace/:conv", async (x) => trace(await openCase(x.p[0]), Number(x.p[1]) | 0));
+on("GET", "/cases/:id/flows", async (x) => { const c = await openCase(x.p[0]); return { flows: c.all("flow"), runs: c.all("flowrun").reverse(), sources: await sources(c), catalog: catalog() }; });
+on("PUT", "/cases/:id/flows/:flow", async (x) => { need(x.role, ["analysis", "review"], "save a flow"); const { cleanFlow } = await import("./flows.ts"), c = await openCase(x.p[0]), f = cleanFlow(await x.body()); f.id = x.p[1].replace(/[^\w-]/g, "").slice(0, 40); c.put("flow", f.id, f); return f; });
+on("DELETE", "/cases/:id/flows/:flow", async (x) => { need(x.role, ["analysis", "review"], "delete a flow"); (await openCase(x.p[0])).remove("flow", x.p[1]); return { ok: true }; });
+on("POST", "/cases/:id/flow/preview", async (x) => { const b = await x.body(); return preview(await openCase(x.p[0]), b.flow, str(b.route, 40), Number(b.want) || 100, str(b.mode, 10)); });
+on("POST", "/cases/:id/flow/run", async (x) => { need(x.role, ["analysis", "review"], "run a flow"); return runFlow(await openCase(x.p[0]), (await x.body()).flow, x.role); });
+on("GET", "/cases/:id/flow/run/:run", async (x) => runRecords(await openCase(x.p[0]), x.p[1], q(x, "output"), int(x, "offset", 0, 1e9), int(x, "limit", 100, 1000)));
+on("GET", "/cases/:id/flow/run/:run/file/:output", async (x) => { need(x.role, ["analysis", "review"], "save an output file"); const c = await openCase(x.p[0]), f = runFile(c, x.p[1], x.p[2]); c.custody.add(x.role, "Pipeline output saved out of the case", "", { run: x.p[1], file: f.name }); file(x, fs.readFileSync(f.path), "application/octet-stream", `${c.info.id}-${x.p[1]}-${f.name}`); });
 on("GET", "/cases/:id/overview", async (x) => overview(await openCase(x.p[0]), q(x, "filter")));
 on("GET", "/cases/:id/entities/:kind", async (x) => entities(await openCase(x.p[0]), x.p[1], q(x, "search")));
 on("GET", "/cases/:id/entity/:kind", async (x) => { const r = await entityPage(await openCase(x.p[0]), x.p[1], q(x, "id"), q(x, "item")); if (!r) throw new CaseError("The case knows nothing by that name.", 404); return r; });

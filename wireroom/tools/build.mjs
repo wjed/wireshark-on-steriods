@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const entries = { server: "server/src/main.ts", "split-worker": "server/src/split-worker.ts", cli: "server/src/cli.ts", tests: "tests/run.ts" };
+const entries = { server: "server/src/main.ts", "split-worker": "server/src/split-worker.ts", "flow-worker": "server/src/flow-worker.ts", cli: "server/src/cli.ts", tests: "tests/run.ts" };
 const points = Object.fromEntries(Object.entries(entries).filter(([, f]) => existsSync(path.join(root, f))));
 await build({ absWorkingDir: root, entryPoints: points, outdir: "dist", outExtension: { ".js": ".mjs" }, bundle: true, platform: "node", format: "esm", target: "node22", packages: "external", sourcemap: true, logLevel: "warning" });
 if (!process.argv.includes("--server")) {
