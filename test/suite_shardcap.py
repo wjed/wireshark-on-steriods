@@ -1,7 +1,7 @@
 #
 # Wireshark tests
 #
-# Copyright 2026 the WIREROOM authors
+# Copyright 2026 the Wiretrail authors
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 #

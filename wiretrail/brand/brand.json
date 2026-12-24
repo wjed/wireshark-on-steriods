@@ -1,0 +1,31 @@
+{
+  "name": "Wiretrail",
+  "tagline": "From raw capture to court-ready explanation",
+  "marking": {
+    "text": "UNCLASSIFIED // DEMONSTRATION DATA",
+    "background": "#007A33",
+    "color": "#FFFFFF"
+  },
+  "disclaimer": "Demonstration software. Not affiliated with or endorsed by any government agency. Synthetic data.",
+  "engineNotice": "Built on the Wireshark engine. Not affiliated with the Wireshark Foundation.",
+  "colors": {
+    "background": "#000000",
+    "panel": "#111111",
+    "raised": "#0A1C33",
+    "text": "#FFFFFF",
+    "blue": "#004791",
+    "gold": "#FFD61A",
+    "raspberry": "#CF093F",
+    "green": "#009D7D"
+  },
+  "charts": [
+    "#3F8FE0",
+    "#BF9000",
+    "#E0406A",
+    "#8A6FE0",
+    "#009D7D"
+  ],
+  "emblem": "emblem.svg",
+  "chartsNote": "Shifted from the palette above so that five series stay apart for color-blind viewers on #111111. Checked with a palette validator.",
+  "nameNote": "The name is written only here. After changing it, run: node tools/build.mjs"
+}

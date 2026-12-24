@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="WIREROOM emblem: a patch panel with one cord that forms a W">
-  <rect x="2" y="2" width="60" height="60" fill="#111827" stroke="#E5AC24" stroke-width="2"/>
-  <g fill="none" stroke="#7f8ea3" stroke-width="1.5"><circle cx="11" cy="17" r="4"/><circle cx="32" cy="17" r="4"/><circle cx="53" cy="17" r="4"/><circle cx="21.500" cy="49" r="4"/><circle cx="42.500" cy="49" r="4"/></g>
-  <path d="M11 17 C11 36 17 49 21.500 49 S30 32 32 17 C34 32 38 49 42.500 49 S53 36 53 17" fill="none" stroke="#FDDF00" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <g fill="#FDDF00"><circle cx="11" cy="17" r="2.600"/><circle cx="32" cy="17" r="2.600"/><circle cx="53" cy="17" r="2.600"/></g>
-</svg>

@@ -2,7 +2,7 @@
  * Split a capture file by pair of hosts, so that several programs can
  * decode the pieces at the same time, and write a map of the packet numbers.
  *
- * Copyright 2026 the WIREROOM authors
+ * Copyright 2026 the Wiretrail authors
  *
  * Wireshark - Network traffic analyzer
  * By Gerald Combs <gerald@wireshark.org>

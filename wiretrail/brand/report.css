@@ -1,0 +1,32 @@
+@page { size: Letter; margin: 19mm 15mm 21mm;
+  @top-center { content: "{{MARKING}}"; background: {{MARKBG}}; color: #fff; font: 600 8.5pt "Inter Variable", "Segoe UI", sans-serif; width: 100%; height: 6mm; margin-top: 4mm; text-align: center; vertical-align: middle; }
+  @bottom-center { content: "{{MARKING}}\A {{DISCLAIMER}}  Page " counter(page) " of " counter(pages); white-space: pre-line; background: {{MARKBG}}; color: #fff; font: 600 7.5pt/1.5 "Inter Variable", "Segoe UI", sans-serif; width: 100%; height: 10mm; text-align: center; vertical-align: middle; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: #fff; color: #111; font: 10pt/1.45 "Inter Variable", Inter, "Segoe UI", sans-serif; }
+main { max-width: 900px; margin: 0 auto; padding: 24px; overflow-wrap: anywhere; }
+.mark { background: {{MARKBG}}; color: #fff; text-align: center; font-weight: 600; font-size: 12px; padding: 3px; }
+header { display: flex; gap: 18px; align-items: center; border-bottom: 3px solid #111; padding-bottom: 12px; }
+.emblem svg { width: 72px; height: 72px; display: block; }
+header p { margin: 2px 0; }
+h1 { font: 700 24pt/1.1 Rajdhani, "Segoe UI Semibold", sans-serif; margin: 0; }
+h2 { font: 700 15pt/1.2 Rajdhani, "Segoe UI Semibold", sans-serif; border-bottom: 1px solid #111; margin: 26px 0 10px; padding-bottom: 3px; break-after: avoid; }
+h3 { font: 700 12pt/1.25 Rajdhani, "Segoe UI Semibold", sans-serif; margin: 16px 0 6px; break-after: avoid; }
+h4 { font-size: 9.5pt; margin: 10px 0 3px; break-after: avoid; }
+p { margin: 5px 0; }
+.disclaimer { border: 1px solid #111; padding: 6px 10px; font-weight: 600; }
+table { border-collapse: collapse; width: 100%; max-width: 100%; margin: 6px 0; font-size: 9pt; font-variant-numeric: tabular-nums; }
+th, td { border: 1px solid #999; padding: 3px 6px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+thead th { background: #e9ebee; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
+.meta th { width: 11em; background: #f3f4f6; }
+.packets { font-size: 7.8pt; }
+.packets th { white-space: nowrap; }
+.r { text-align: right; white-space: nowrap; }
+.mono { font-family: "IBM Plex Mono", Consolas, monospace; }
+.small { font-size: 8pt; color: #333; }
+.blank { color: #555; font-style: italic; height: 2.6em; }
+.finding { border-left: 4px solid #004791; padding-left: 12px; margin-bottom: 18px; }
+.finding img { max-width: 100%; border: 1px solid #999; }
+a { color: #004791; }
+@media print { .mark { display: none; } main { max-width: none; padding: 0; } }

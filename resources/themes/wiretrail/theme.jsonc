@@ -1,0 +1,71 @@
+// =====================================================================
+// Wiretrail Theme
+// =====================================================================
+//
+// Black, slate and white, with one yellow for the current selection.
+// Belongs to Wiretrail, the case analysis app in /wiretrail, so that a
+// packet handed over to Wireshark looks like the app it came from.
+// The dark side is the intended one.  The light side uses the same hues
+// for people who prefer dark text on white, and for printing.
+//
+// Format: JSONC, standard JSON with C-style comments.
+// =====================================================================
+
+{
+	"meta": {
+		"name": "Wiretrail",
+		"version": 1,
+		"author": "The Wiretrail authors",
+		"description": "Black, slate and white, with yellow for the current selection."
+	},
+	"brand": {
+		"primary": { "light": "#004791", "dark": "#7db8f5" }
+	},
+	"accent": {
+		"success": { "light": "#1b6b3a", "dark": "#009d7d" },
+		"warning": { "light": "#8a5a00", "dark": "#ffd61a" },
+		"error":   { "light": "#cf093f", "dark": "#ff8aa6" },
+		"info":    { "light": "#004791", "dark": "#7db8f5" }
+	},
+	// Yellow marks what is selected, and nothing else.
+	"packets": {
+		"selection":     { "light": "#ffd61a", "dark": "#ffd61a" },
+		"selectionText": { "light": "#000000", "dark": "#000000" },
+		"inactive":      { "light": "#d5dbe4", "dark": "#1f456f" },
+		"inactiveText":  { "light": "#000000", "dark": "#ffffff" },
+		"marked":        { "light": "#004791", "dark": "#004791" },
+		"markedText":    { "light": "#ffffff", "dark": "#ffffff" },
+		"ignored":       { "light": "#ffffff", "dark": "#000000" },
+		"ignoredText":   { "light": "#5b6675", "dark": "#8b96a6" },
+		"hidden":        { "light": "#5b6675", "dark": "#8b96a6" }
+	},
+	"conversation": {
+		"client":     { "light": "#fff1dc", "dark": "#2a1d06" },
+		"clientText": { "light": "#7a4300", "dark": "#ffd2a8" },
+		"server":     { "light": "#e1eefa", "dark": "#0a1a2b" },
+		"serverText": { "light": "#06396a", "dark": "#bfe0fb" }
+	},
+	"filter": {
+		"valid":   { "light": "#cdeeda", "dark": "#0f3d24" },
+		"invalid": { "light": "#f8d3d7", "dark": "#5a111b" }
+	},
+	"palette": {
+		"window":          { "light": "#f3f4f6", "dark": "#111111" },
+		"windowText":      { "light": "#000000", "dark": "#ffffff" },
+		"base":            { "light": "#ffffff", "dark": "#000000" },
+		"text":            { "light": "#000000", "dark": "#ffffff" },
+		"alternateBase":   { "light": "#eef0f3", "dark": "#0a1c33" },
+		"mid":             { "light": "#5b6675", "dark": "#b3bcc9" },
+		"midlight":        { "light": "#cdd3dc", "dark": "#22344a" }
+	},
+	"graphs": [
+		{ "light": "#004791", "dark": "#3f8fe0" },
+		{ "light": "#9a6a00", "dark": "#ffd61a" },
+		{ "light": "#cf093f", "dark": "#e0575b" },
+		{ "light": "#5b3fb5", "dark": "#a48df0" },
+		{ "light": "#176b57", "dark": "#4fc0a0" },
+		{ "light": "#4a5566", "dark": "#b3bcc9" },
+		{ "light": "#a04a12", "dark": "#e8925a" },
+		{ "light": "#2f7fb8", "dark": "#8fd0ff" }
+	]
+}

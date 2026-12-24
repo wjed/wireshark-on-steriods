@@ -1,0 +1,17 @@
+{
+  "note": "Demonstration rules. These show how rules can be enforced. They are not legal advice and have not been reviewed by a lawyer.",
+  "rules": {
+    "sample":       { "label": "Sample or own traffic",        "mayReadContent": true,  "maxDays": null, "onlyCoveredDevices": false, "basis": "Test captures, training files, and traffic of your own" },
+    "consent":      { "label": "Consent",                      "mayReadContent": true,  "maxDays": null, "onlyCoveredDevices": false, "basis": "" },
+    "warrant":      { "label": "Search warrant",               "mayReadContent": true,  "maxDays": null, "onlyCoveredDevices": false, "basis": "" },
+    "wiretap":      { "label": "Wiretap order",                "mayReadContent": true,  "maxDays": 30,   "onlyCoveredDevices": true,  "basis": "18 U.S.C. 2518(5): at most 30 days at a time, and collection must be minimized" },
+    "pen-register": { "label": "Pen register / trap and trace", "mayReadContent": false, "maxDays": 60,   "onlyCoveredDevices": false, "basis": "18 U.S.C. 3127: no content. 18 U.S.C. 3123(c): at most 60 days" }
+  },
+  "outsideTheDates": "Sealed. Counted, never decoded, indexed or shown, until the Review role records a decision.",
+  "addressingKeeps": ["hardware addresses", "network addresses", "protocol and port numbers", "packet sizes and times"],
+  "addressingDrops": ["everything after the TCP, UDP or ICMP header, including names in DNS, TLS and DHCP", "decryption keys"],
+  "otherPeople": "When an order covers named devices, every packet that no covered device sent or received is cut down to addressing. An analyst can ask for one conversation, with a written reason. Review decides.",
+  "whoMayDecideOnSealed": "review",
+  "whoMayAskToOpenHidden": ["analysis"],
+  "whoMayOpenHidden": "review"
+}

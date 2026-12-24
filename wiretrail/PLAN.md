@@ -1,0 +1,95 @@
+# Plan and decisions
+
+Kept current so that the work can be picked up from here.
+
+## Round two: Wireshark, and what comes after it
+
+The goal: someone who knows Wireshark sits down and is at home. Same menus, same keys, same three panes, same colors. Then the capture goes further than Wireshark takes it: through Zeek, through a pipeline that reshapes the records, and out to a file. At every step the screen shows what went in, what came out and what changed, and every record still leads back to its packets.
+
+Steps, in order. Each one ends with something that runs and a test that proves it.
+
+| Step | What | Done when | State |
+|---|---|---|---|
+| A1 | More facts per packet: coloring rule, expert notes, TCP sequence, acknowledgment, window, round trip time. The engine works them out, not Wiretrail | Colors and expert counts equal tshark's on the demonstration case | done |
+| A2 | Wireshark's window: menu bar, toolbar, filter bar with completion, list, tree and bytes, status bar. Screens move from the side to tabs, so the list gets the full width | Every menu entry does something. Nothing is grayed out "for later" | done |
+| A3 | Its habits: right-click menu, apply and prepare as filter, conversation filter, follow, mark, time reference, colorize conversation, find, go to, history, sort by column, field as column, time formats, name resolution, zoom | All keys from Wireshark's own menu file work, checked in a real window | done |
+| A4 | File, Open: any capture straight from disk, without a delivery sheet. The authority question stays: "sample or own traffic" is an answer, silence is not | A sample capture is open and searchable in under 10 seconds | done, about 1 second for a small file |
+| A5 | Statistics: file properties, protocol hierarchy, conversations, endpoints, packet lengths, I/O graph, flow graph, TCP stream graphs, DNS, HTTP, resolved addresses, expert information | Hierarchy, conversations and endpoints equal `tshark -z` on the same packets | done |
+| B1 | Zeek itself, built from its official source, run on the parts behind the lock. Never a stand-in with Zeek's name | `zeek.exe -r` writes conn.log on this PC | done, Zeek 9.0.0, see docs/ZEEK.md |
+| B2 | Every log line tied to its packets: item and part are known, then address, port and time | At least 99 % of conn.log lines find their packets, and the rest say so | done, every line on both cases |
+| B3 | Zeek screen: how many packets became how many lines, log by log. Click a line: the packets behind it, and which packet field each value came from | | done |
+| C1 | Pipeline engine: source, routes, functions, destinations. Expressions have a small language of their own, no JavaScript is run. Work happens in a separate thread with a time limit | Unit tests for every function | done |
+| C2 | Pipeline editor: steps on the left, records on the right, before and after, added, changed, removed and dropped marked by color and sign, events and bytes per step, play through the steps | | done |
+| C3 | Whole run over all records, output to files on this PC, entry in the custody log, and the flow drawn from source to destination | Every output record leads back to its packets, also after grouping | done |
+| D | Trace one conversation through everything: bytes, packets, Zeek lines, pipeline, output, side by side on one screen | | done |
+| E | Tests, a rehearsal in a real window, README and demo script, second opinion on every number shown | All tests pass, no page errors | done |
+
+Last rehearsal of this round: December 23, 2026, late evening. 29 steps with real key presses and clicks, no page errors, at 1440x900 and 1920x1080.
+
+Rules for this round:
+
+- **Names.** Only output of the real Zeek is called Zeek. The pipeline borrows ideas that Cribl Stream made popular, but it is Wiretrail's own and says so. Cribl runs on Linux only and its free license sends usage data, so it cannot be part of this.
+- **The lock comes first.** Zeek and the pipeline read what the lock lets through, never the evidence file.
+- **Offline.** Destinations are files on this PC. Nothing is sent anywhere.
+- **Without Zeek,** the Zeek screen is not shown, the pipeline works on packets and conversations, and the README says how to add Zeek.
+
+## Round one
+
+| Slice | State |
+|---|---|
+| 1. Thin line from capture to decoded packet | done |
+| 2. Demonstration case with truth file, and a second case | done |
+| 3. Custody log, authority lock, duplicates, clocks, damaged files | done |
+| 4. Explore at full speed on 1.5 million packets | done |
+| 5. Overview, What happened, entity pages, detectors, link graph with replay | done |
+| 6. Case board, pins, review, report | done |
+| 7. Keyboard, one-click start, README, demo script | done |
+| 8. Theme, shardcap, sharkd `values` | done |
+| 9. Local model | done, optional |
+
+Last full rehearsal: December 23, 2026, evening, with the five files dropped onto the page. No errors. All tests passed.
+
+## Next after that
+
+- More of Wireshark's Statistics menu, in the order people miss it. RTP streams and service response times first.
+- A pipeline as a standing order: run it whenever an item is added.
+- Zeek scripts of a person's own, checked and hashed into the custody log.
+
+- Use the fork's own build as the engine once it has been released or validated, and then `values` instead of tshark text.
+- Try the detectors on real, labeled traffic. Both cases here come from one generator.
+- Let an order name accounts, not only devices.
+
+## Decisions
+
+- **Colors and expert notes come from the engine,** one value per packet, stored with the facts. Wiretrail does not work out a coloring rule itself.
+- **Statistics are SQL over the whole case, checked against tshark.** The test compares hierarchy, conversations, endpoints, expert notes and colors.
+- **The packet list stays loaded behind the other tabs,** so that coming back finds everything as it was.
+- **Zeek runs once per part.** The two sides of a conversation are always in one part, so connections are complete, and all cores work. Scripts that compare many hosts lose sight of the others. Wiretrail's detectors cover that.
+- **Pipeline expressions are parsed, never evaluated as JavaScript.** A flow can come from a file that somebody else wrote.
+- **Each record that leaves a pipeline remembers its source records,** also after grouping. `wr.out` turns that into a display filter.
+- **Runs, Zeek lines and links are thrown away when an item is processed again,** because conversations get new numbers. They can be made again.
+
+- **The lock sits in the splitter.** One place reads evidence. What it does not write does not exist for the rest of the app. The cost: a decision about sealed packets or a clock means processing that item again.
+- **Clock corrections go into the results, never into the evidence.** The parts carry corrected times, so filters, charts and exports agree.
+- **The splitter is TypeScript, not shardcap.** Splitting and the lock have to happen in one pass. shardcap stands alone for anyone who only wants to split.
+- **Heavy pairs.** One nightly backup held a third of the capture and kept one core busy for 17 seconds. After 40,000 packets, new web connections of a pair may go to other parts.
+- **DuckDB answers a filter only when it can do so exactly.** Everything else goes to the engine. A test runs 75 filters both ways. It found that `frame.protocols` misses packets that carry only the middle of a longer TLS message, so protocol presence is now asked for by name.
+- **sharkd gets slices.** The whole conversation if it is small, otherwise its start and the packets around the click. The view says which.
+- **Canvas instead of Sigma.js for the link graph.** Kinds of nodes need shapes, because color alone is not enough. ForceAtlas2 from Graphology does the layout.
+- **SQLite (built into Node) for decisions, DuckDB for facts.** Decisions cannot be rebuilt, facts can.
+- **Edge prints the PDF.** It is on every Windows 11 PC and works offline.
+- **All times are UTC**, everywhere, and marked.
+- **Engines run below normal priority**, with limits on time and memory, so that the PC stays usable.
+- **TLS in the demonstration case is real.** Structure and sizes come from the seed, but the keys are fresh on each run, so file hashes differ between runs.
+- **Stream direction comes from the packets.** sharkd's `follow` answer lists each side's bytes under the other side's name (seen in 4.6.0). Wiretrail works out client, server and amounts itself.
+- **One connection seen in two captures** is recognized by equal byte counts, server, port and start time. It ties the encrypted upload to the readable copy, and compares two clocks.
+- **A usual day needs three other days.** Without them an upload ranks lower and says why.
+- **An analyst asks, Review opens.** Nobody opens bystanders' traffic alone.
+- **The model never sees packets.** It sees computed facts, returns separate claims, and code checks each one.
+
+## Where things are
+
+- `generator/` the demonstration cases. `policy/` the authority rules. `brand/` name, emblem, colors, marking
+- `server/src/splitter.ts` the lock. `case.ts` the pipeline. `facts.ts` the database. `filter.ts` display filters. `detect.ts` detectors and their limits. `story.ts` What happened. `report.ts` the report. `ai.ts` the model
+- `web/src/screens/` one file per screen. `tests/` all tests
+- `node dist/cli.mjs demo` rebuilds the finished case. `npm run measure` times old way against new way
