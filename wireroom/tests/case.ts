@@ -162,7 +162,7 @@ export async function caseTests(id: string, truthFile: string, full: boolean) {
       assert.equal(x.length, y.length);
       assert.ok(x.every((v, i) => v === y[i]), "the same number, but different packets");
     });
-    await check("mixed filters share the work", async () => { const w = await c.where(`wr.item == "A" && ip.ttl == 128 && dns`); assert.equal(w.by, "both"); assert.ok((await ids(w.sql)).length > 10); });
+    await check("mixed filters share the work", async () => { const w = await c.where(`wr.item == "A" && ip.hdr_len == 20 && dns`); assert.equal(w.by, "both"); assert.ok((await ids(w.sql)).length > 10); });
     await check("a wrong filter is refused with the engine's reason", () => assert.rejects(c.where("ip.addr = = 1"), /unexpected|invalid|not/i));
     await check("the packet view shows original numbers", async () => { const n = event("webmail").packets[0]; const d = await packetDetail(c, "B", n); assert.match(d.tree[0].l, new RegExp(`packet ${n}:`)); assert.ok(d.bytes.length > 20); });
     await check("exports neutralize formulas and stay valid", async () => { const csv = await exportRows(c, "ftp", "csv"); assert.ok(!/(^|,)[=+@]/m.test(csv)); for (const l of (await exportRows(c, "ftp", "splunk")).trim().split("\n")) JSON.parse(l); });

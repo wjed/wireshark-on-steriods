@@ -16,13 +16,15 @@ Steps, in order. Each one ends with something that runs and a test that proves i
 | A4 | File, Open: any capture straight from disk, without a delivery sheet. The authority question stays: "sample or own traffic" is an answer, silence is not | A sample capture is open and searchable in under 10 seconds | done, about 1 second for a small file |
 | A5 | Statistics: file properties, protocol hierarchy, conversations, endpoints, packet lengths, I/O graph, flow graph, TCP stream graphs, DNS, HTTP, resolved addresses, expert information | Hierarchy, conversations and endpoints equal `tshark -z` on the same packets | done |
 | B1 | Zeek itself, built from its official source, run on the parts behind the lock. Never a stand-in with Zeek's name | `zeek.exe -r` writes conn.log on this PC | done, Zeek 9.0.0, see docs/ZEEK.md |
-| B2 | Every log line tied to its packets: item and part are known, then address, port and time | At least 99 % of conn.log lines find their packets, and the rest say so | done, 100 % on both cases |
+| B2 | Every log line tied to its packets: item and part are known, then address, port and time | At least 99 % of conn.log lines find their packets, and the rest say so | done, every line on both cases |
 | B3 | Zeek screen: how many packets became how many lines, log by log. Click a line: the packets behind it, and which packet field each value came from | | done |
 | C1 | Pipeline engine: source, routes, functions, destinations. Expressions have a small language of their own, no JavaScript is run. Work happens in a separate thread with a time limit | Unit tests for every function | done |
 | C2 | Pipeline editor: steps on the left, records on the right, before and after, added, changed, removed and dropped marked by color and sign, events and bytes per step, play through the steps | | done |
 | C3 | Whole run over all records, output to files on this PC, entry in the custody log, and the flow drawn from source to destination | Every output record leads back to its packets, also after grouping | done |
 | D | Trace one conversation through everything: bytes, packets, Zeek lines, pipeline, output, side by side on one screen | | done |
 | E | Tests, a rehearsal in a real window, README and demo script, second opinion on every number shown | All tests pass, no page errors | done |
+
+Last rehearsal of this round: December 23, 2026, late evening. 29 steps with real key presses and clicks, no page errors, at 1440x900 and 1920x1080.
 
 Rules for this round:
 
