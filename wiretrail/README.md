@@ -30,7 +30,7 @@ On the PC it was written on, a capture of 6 million packets (3.3 GB) could be se
 | **What happened** | The few events that matter, in time order, each with its proof |
 | **First look** | The questions everyone asks first: what is it, is it complete, how much can be read, whose devices, where did the data go, what is unusual, what can it not tell, and which records others may hold, with exact times |
 | **Indicators** | Every address, name, file hash, account and fingerprint in the case, to export as CSV or STIX 2.1. Paste a list of your own and see what of it is in the case |
-| **3D** | Devices in the middle, servers around them, time going up. What repeats becomes a ladder. Or as a landscape: one row for each device, as high as what it sent |
+| **3D** | Through time: devices in the middle, servers around them, time going up, and what repeats becomes a ladder. Play shows the traffic moving. Choose an address, and everything else steps back. Landscape: one row for each device, as high as what it sent. Ports: every connection as a point, where a port scan draws a line across the network |
 | **Find anywhere** | Ctrl+Shift+F: one word, looked for in devices, names, files, accounts, alerts, Zeek lines and packets |
 | **Overview** | Charts that build themselves. Every bar is a filter |
 | **Packets** | Wireshark's window over the whole case: packet list, details and bytes, display filters with completion, right-click menus, follow stream, coloring rules, any field as a column, Statistics, I/O graphs, stream graphs, expert information. Drop any capture on it to open it |

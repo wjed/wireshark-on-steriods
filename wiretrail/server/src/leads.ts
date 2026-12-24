@@ -211,6 +211,19 @@ export async function space(c: Case, slices: number, letter: string) {
   return { nodes: [...nodes.values()], beams, alerts: strong.map((x) => ({ id: x.id, title: x.title, severity: x.severity })), t0: Number(a / 1000000n), step: Number(step) / 1e6, slices, only: letter, letters: c.items.map((i) => i.letter), shown: rows.length, total: rows[0]?.total ?? 0, ms: Math.round(performance.now() - start) };
 }
 
+/** Every connection as a point: when, to which port, to which address. Someone who tries many doors draws a line or a wall. */
+export async function ports(c: Case, letter: string) {
+  const f = c.facts, start = performance.now(), names = await hostNames(c), only = letter ? `item=${c.item(letter).id}` : "true", LIM = 40_000;
+  const strong = (c.analysis?.alerts ?? []).filter((x) => x.severity !== "low" && (!letter || x.item === letter)), marks = new Map<number, number>();
+  for (const [i, x] of strong.entries()) for (const r of await f.numbers(`SELECT DISTINCT conv FROM packets WHERE ${(await c.where(x.proof.filter)).sql}`)) if (!marks.has(r)) marks.set(r, i);
+  const rows = await f.rows(`SELECT conv, item, a, b, bport p, (t0/1000000)::DOUBLE t, bytes, COALESCE(app,'') app, (proto='udp' OR COALESCE(answered,false)) ok, count(*) OVER ()::INTEGER total FROM convs WHERE ${only} AND bport IS NOT NULL AND proto IN ('tcp','udp') ORDER BY ${marks.size ? `conv IN (${[...marks.keys()].slice(0, 30_000).join(",")}) DESC,` : ""} hash(conv) LIMIT ${LIM}`);
+  // Addresses in their own order, so that neighbors stand side by side.
+  const key = (ip: string) => (ip.includes(":") ? `z${ip}` : ip.split(".").map((x) => x.padStart(3, "0")).join(".")), servers = [...new Set(rows.map((r) => r.b as string))].sort((x, y) => (key(x) < key(y) ? -1 : 1)), at = new Map(servers.map((x, i) => [x, i]));
+  const t0 = rows.reduce((m, r) => Math.min(m, r.t), Infinity), t1 = rows.reduce((m, r) => Math.max(m, r.t), 0), label = new Map<string, string>();
+  for (const r of rows) if (!label.has(r.b)) label.set(r.b, names(r.item, r.b));
+  return { servers: servers.map((ip) => ({ ip, label: label.get(ip)! })), points: rows.map((r) => [r.conv, r.item, r.a, at.get(r.b), r.p, r.t, r.bytes, r.app, r.ok, marks.get(r.conv) ?? -1, names(r.item, r.a)]), alerts: strong.map((x) => ({ id: x.id, title: x.title, severity: x.severity })), t0, t1, total: rows[0]?.total ?? 0, letters: c.items.map((i) => i.letter), ms: Math.round(performance.now() - start) };
+}
+
 /** The packets of one beam: every conversation between the two that began in that slice. */
 export async function beam(c: Case, item: string, a: string, b: string, s: number, slices: number, letter: string) {
   const f = c.facts, i = c.item(item).id, range = await f.one(`SELECT min(t0)::VARCHAR a, max(t1)::VARCHAR b FROM convs WHERE ${letter ? `item=${c.item(letter).id}` : "true"}`), t0 = BigInt(range.a), step = (BigInt(range.b) - t0) / BigInt(slices) + 1n;

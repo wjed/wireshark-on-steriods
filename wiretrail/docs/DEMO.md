@@ -6,7 +6,7 @@ Everything on screen is computed from the capture files. If someone asks "where 
 
 ## 1. It is Wireshark (60 seconds)
 
-1. "This is Wireshark's window. Same menus, same keys, same colors. But this list is four captures at once, two million packets."
+1. "This is Wireshark's window. Same menus, same keys, and the same colors at night. (**Profile**, at the bottom right, brings the classic ones back.) But this list is four captures at once, two million packets."
 2. Type `tls.handshake.ext` in the filter, take the field with Tab, press Enter. Look at the time in the status bar.
 3. Click a packet. Open **Transport Layer Security** in the details. Click a field, and its bytes light up. Right-click it, **Apply as Column**.
 4. Right-click a packet, **Follow**, **TCP Stream**. Close it with Esc.
@@ -35,7 +35,7 @@ Everything on screen is computed from the capture files. If someone asks "where 
 
 ## 5. In three dimensions (45 seconds)
 
-1. **3D**. "Devices in the middle, the internet around them, time goes up." The yellow ladder is a computer that reports every five minutes, day and night. The thick beam is the theft.
+1. **3D**. "Devices in the middle, the internet around them, time goes up." The gold ladder is a computer that reports every five minutes, day and night. The thick beam is the theft. Then **Ports**: "The grey walls are the IT team's scan, every night at three. The slanted gold lines are somebody else."
 2. Click the beam, **Show packets**.
 3. **Landscape**: five working days, a weekend, and one row that never sleeps.
 

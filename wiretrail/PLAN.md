@@ -117,3 +117,14 @@ Last full rehearsal: December 23, 2026, evening, with the five files dropped ont
 | A signed program | Windows no longer warns | open, needs a certificate that somebody pays for |
 | Any capture through every screen | All 2,773 sample captures of Wireshark under 3 MB; 232 of them hold no usable packet | done. It found eight more flaws, all fixed and tried again |
 | One packet cannot stop the program | A packet that sends the decoder into an endless loop or crashes it is skipped alone, named in Intake, and exported with its bytes | done. `ncp_robust.pcap.gz` does this to Wireshark 4.6.0 itself |
+
+## Round five: midnight
+
+| What | Done when | State |
+|---|---|---|
+| Midnight theme | One set of colors in `style.css` and `brand/brand.json`. Packet rows keep the hue of Wireshark's coloring rules (`midnight()` in explore.tsx), and Profile in the status bar switches to the classic ones | done |
+| Case name in the middle | Exactly under the marking, for every case and window width | done, measured at 11 widths from 1000 to 2560 |
+| Logo | An original drawing: fin, moon and signal. Not the Wireshark logo, which is a registered trademark of the Wireshark Foundation | done, `brand/emblem.svg` and `desktop/wiretrail.ico` |
+| Closer to Wireshark | Its fonts, toolbar order, filter bar with bookmark, clear and apply inside, status bar with file and profile, Resize Columns | done |
+| Plain words | One sentence above the details says what the packet does, built only from what the decoder reports | done, `web/src/plain.ts` |
+| 3D | Glow, camera flights, moving traffic, focus on one address, search, color by item, and the Ports view | done |

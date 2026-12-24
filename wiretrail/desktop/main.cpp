@@ -188,7 +188,7 @@ static void createView() {
             controller = c;
             controller->get_CoreWebView2(&view);
             ComPtr<ICoreWebView2Controller2> c2;
-            if (SUCCEEDED(controller.As(&c2))) c2->put_DefaultBackgroundColor({255, 0, 0, 0});
+            if (SUCCEEDED(controller.As(&c2))) c2->put_DefaultBackgroundColor({255, 0x0a, 0x0e, 0x1a});
             ComPtr<ICoreWebView2Settings> s;
             view->get_Settings(&s);
             s->put_AreDevToolsEnabled(env(L"WIRETRAIL_DEVTOOLS").empty() ? FALSE : TRUE);
@@ -338,14 +338,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     c.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
     c.hIconSm = (HICON)LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
     c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    c.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+    c.hbrBackground = CreateSolidBrush(RGB(0x0a, 0x0e, 0x1a));
     c.lpszClassName = CLASS;
     RegisterClassExW(&c);
     UINT dpi = GetDpiForSystem();
     window = CreateWindowExW(0, CLASS, NAME, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(1600, dpi, 96), MulDiv(980, dpi, 96), nullptr, nullptr, instance, nullptr);
     BOOL dark = TRUE;
     DwmSetWindowAttribute(window, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
-    COLORREF bar = RGB(0x00, 0x47, 0x91), white = RGB(255, 255, 255);
+    COLORREF bar = RGB(0x14, 0x1c, 0x38), white = RGB(255, 255, 255);
     DwmSetWindowAttribute(window, 35 /* DWMWA_CAPTION_COLOR */, &bar, sizeof bar);
     DwmSetWindowAttribute(window, 36 /* DWMWA_TEXT_COLOR */, &white, sizeof white);
     WINDOWPLACEMENT p{};

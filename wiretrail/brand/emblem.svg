@@ -1,6 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Wiretrail emblem: a patch panel with one cord that forms a W">
-  <rect x="2" y="2" width="60" height="60" fill="#0a1c33" stroke="#ffd61a" stroke-width="2"/>
-  <g fill="none" stroke="#7f8ea3" stroke-width="1.5"><circle cx="11" cy="17" r="4"/><circle cx="32" cy="17" r="4"/><circle cx="53" cy="17" r="4"/><circle cx="21.500" cy="49" r="4"/><circle cx="42.500" cy="49" r="4"/></g>
-  <path d="M11 17 C11 36 17 49 21.500 49 S30 32 32 17 C34 32 38 49 42.500 49 S53 36 53 17" fill="none" stroke="#ffd61a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <g fill="#ffd61a"><circle cx="11" cy="17" r="2.600"/><circle cx="32" cy="17" r="2.600"/><circle cx="53" cy="17" r="2.600"/></g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Wiretrail emblem: a fin under a midnight moon, over the line of a signal">
+  <defs>
+    <linearGradient id="wt-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b2a63"/><stop offset="1" stop-color="#080c1c"/></linearGradient>
+    <linearGradient id="wt-fin" x1="0.2" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#d6e6ff"/><stop offset="0.45" stop-color="#5b9dff"/><stop offset="1" stop-color="#2a4fc4"/></linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#wt-sky)" stroke="#3d5296" stroke-width="1.500"/>
+  <path d="M51.500 9.500a8.500 8.500 0 1 0 4.500 13.500a7.200 7.200 0 0 1-4.500-13.500z" fill="#f4f1dc"/>
+  <path d="M54 46C49 28 36 13 14 9C24 19 26 34 14 46Z" fill="url(#wt-fin)"/>
+  <path d="M5 53H18L22 48L28 58L33 49L36 53H59" fill="none" stroke="#7cf0e0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

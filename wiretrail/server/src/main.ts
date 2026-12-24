@@ -19,7 +19,7 @@ import { coloringRules, statistics } from "./stats.ts";
 import { entities, entityPage, exportRows, findPacket, graph, minimap, overview, packetList, positionOf } from "./views.ts";
 import * as ai from "./ai.ts";
 import { FOLDER as SAMPLES, makeHuge, samples } from "./samples.ts";
-import { exportIndicators, findAnywhere, firstLook, indicatorKinds, indicators, beam, space, sweep } from "./leads.ts";
+import { exportIndicators, findAnywhere, firstLook, indicatorKinds, indicators, beam, ports, space, sweep } from "./leads.ts";
 import { catalog, preview, runFile, runFlow, runRecords, sources } from "./flows.ts";
 import { startZeek, trace, zeekLine, zeekLines, zeekStatus, zeekVersion } from "./zeek.ts";
 
@@ -206,6 +206,7 @@ on("POST", "/cases/:id/sweep", async (x) => sweep(await openCase(x.p[0]), str((a
 on("GET", "/cases/:id/anywhere", async (x) => findAnywhere(await openCase(x.p[0]), q(x, "text").slice(0, 200)));
 on("GET", "/cases/:id/space/beam", async (x) => beam(await openCase(x.p[0]), q(x, "item"), q(x, "a").slice(0, 60), q(x, "b").slice(0, 60), int(x, "s", 0, 1000), Math.max(20, int(x, "slices", 160, 400)), /^[A-Z]\d*$/.test(q(x, "only")) ? q(x, "only") : ""));
 on("GET", "/cases/:id/space", async (x) => space(await openCase(x.p[0]), Math.max(20, int(x, "slices", 160, 400)), /^[A-Z]\d*$/.test(q(x, "item")) ? q(x, "item") : ""));
+on("GET", "/cases/:id/space/ports", async (x) => ports(await openCase(x.p[0]), /^[A-Z]\d*$/.test(q(x, "item")) ? q(x, "item") : ""));
 on("GET", "/cases/:id/indicators/export", async (x) => { need(x.role, ["analysis", "review"], "export indicators"); const c = await openCase(x.p[0]), stix = q(x, "format") === "stix"; const text = await exportIndicators(c, q(x, "format"), q(x, "kinds").split(",").filter(Boolean)); c.custody.add(x.role, `Indicators exported as ${stix ? "STIX" : "CSV"}`, "", { sha256: crypto.createHash("sha256").update(text).digest("hex") }); file(x, text, stix ? "application/json" : "text/csv", `${c.info.id}-indicators.${stix ? "json" : "csv"}`); });
 on("GET", "/cases/:id/zeek", async (x) => zeekStatus(await openCase(x.p[0])));
 on("POST", "/cases/:id/zeek", async (x) => { need(x.role, ["analysis", "review"], "run Zeek"); void startZeek(await openCase(x.p[0]), x.role).catch(() => {}); return { ok: true }; });

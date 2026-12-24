@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { get, qs, useShared } from "../api.ts";
 import { useCommands } from "../commands.ts";
+import { Icon } from "./icons.tsx";
 
 const past = (): string[] => { try { return JSON.parse(localStorage.getItem("filters") ?? "[]"); } catch { return []; } };
 export const remember = (f: string) => { if (f) localStorage.setItem("filters", JSON.stringify([f, ...past().filter((x) => x !== f)].slice(0, 25))); };
@@ -38,10 +39,10 @@ export function FilterBox({ value, onApply, status, draft, buttons, main }: { va
     if (e.key === "Escape") { set(value); (e.target as HTMLElement).blur(); }
   };
   return <form className="filter" ref={wrap} onSubmit={(e) => { e.preventDefault(); if (!bad) apply(text.trim()); }}>
-    <div className="box"><input ref={box} aria-label="Display filter" aria-invalid={!!bad} aria-autocomplete="list" spellCheck={false} autoComplete="off" className={check ? (check.ok ? (warn ? "warn" : "good") : "bad") : ""} value={text} onChange={(e) => { typed.current = true; setRecent(false); set(e.target.value); }} onKeyDown={keys} placeholder="Apply a display filter ... <Ctrl-/>" />
+    <div className={`box ${check ? (check.ok ? (warn ? "warn" : "good") : "bad") : ""}`}><button type="button" className="fb" title="Recent filters and saved ones" aria-label="Filter bookmarks" onClick={() => { setOffer(null); setRecent(!recent); }}><Icon name="mark" /></button><input ref={box} aria-label="Display filter" aria-invalid={!!bad} aria-autocomplete="list" spellCheck={false} autoComplete="off" className={check ? (check.ok ? (warn ? "warn" : "good") : "bad") : ""} value={text} onChange={(e) => { typed.current = true; setRecent(false); set(e.target.value); }} onKeyDown={keys} placeholder="Apply a display filter ... <Ctrl-/>" />{(value || text) && <button type="button" className="fb" title="Clear the filter" aria-label="Clear" onClick={() => { set(""); if (value) apply(""); }}><Icon name="clear" /></button>}<button className="fb go" disabled={!!bad} title="Apply this filter (Enter)" aria-label="Apply"><Icon name="apply" /></button>
       <button type="button" className="drop-recent" tabIndex={-1} aria-label="Recent filters" title="Recent filters" onClick={() => { setOffer(null); setRecent(!recent); }}>{"\u25BE"}</button>
       {offer ? <div className="offer" role="listbox">{offer.list.map((x, i) => <div key={x.f} role="option" aria-selected={i === at} className={i === at ? "on" : ""} ref={i === at ? (el) => { el?.scrollIntoView({ block: "nearest" }); } : undefined} onMouseDown={(e) => { e.preventDefault(); take(x.f); }}><b>{x.f}</b><span>{x.n}</span></div>)}<small>Tab takes the marked field</small></div>
         : recent ? <div className="offer">{past().length ? past().map((f) => <div key={f} onMouseDown={(e) => { e.preventDefault(); set(f); apply(f); }}><b>{f}</b></div>) : <small>No filter used yet</small>}</div>
           : bad && text !== value ? <div className="fmsg">{check.problem}</div> : null}</div>
-    <button className="btn small main" disabled={!!bad} title="Apply this filter (Enter)">Apply</button>{(value || text) && <button type="button" className="btn small" title="Clear the filter" onClick={() => { set(""); if (value) apply(""); }}>Clear</button>}{buttons}{status}</form>;
+    {buttons}{status}</form>;
 }

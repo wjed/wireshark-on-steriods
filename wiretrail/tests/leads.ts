@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Case } from "../server/src/case.ts";
-import { beam, exportIndicators, findAnywhere, firstLook, indicators, space, sweep } from "../server/src/leads.ts";
+import { beam, exportIndicators, findAnywhere, firstLook, indicators, ports, space, sweep } from "../server/src/leads.ts";
 import { packetList } from "../server/src/views.ts";
 import { check } from "./check.ts";
 
@@ -43,6 +43,13 @@ export async function leadTests(c: Case, truth: any) {
     assert.ok(titles.includes("Devices and addresses") && titles.includes("Alerts"), titles.join());
     for (const g of r.groups) for (const x of g.rows) if (x.to.screen === "explore") assert.ok((await total(x.to.params.filter)) > 0);
     assert.equal((await findAnywhere(c, "'; DROP TABLE packets; --")).groups.length, 0);
+  });
+  await check("3D ports: every connection of an alert is a point, and a point is the connection it says", async () => {
+    const g = await ports(c, ""), all = await c.facts.one<{ n: number }>("SELECT count(*)::INTEGER n FROM convs WHERE bport IS NOT NULL AND proto IN ('tcp','udp')");
+    assert.equal(g.total, all.n); assert.equal(g.points.length, Math.min(all.n, 40_000));
+    const scan = c.analysis!.alerts.find((x) => x.detector === "scan" && x.severity === "serious");
+    if (scan) { const i = g.alerts.findIndex((x) => x.id === scan.id), hit = g.points.filter((x: any) => x[9] === i); assert.ok(new Set(hit.map((x: any) => `${x[3]}:${x[4]}`)).size >= scan.data.targets * .95, `${hit.length} points for ${scan.data.targets} targets`); }
+    for (const x of [0, 7, g.points.length - 1].map((i) => g.points[i] as any[])) { const v = await c.facts.one<any>(`SELECT a, b, bport, (t0/1000000)::DOUBLE t, bytes FROM convs WHERE conv=${x[0]}`); assert.deepEqual([v.a, v.b, v.bport, v.t, v.bytes], [x[2], g.servers[x[3]].ip, x[4], x[5], x[6]]); }
   });
   await check("3D: the beams hold every conversation, and each opens exactly its own", async () => {
     const s = await space(c, 100, ""), all = await c.facts.one<{ n: number; b: number }>(`SELECT count(*)::INTEGER n, sum(bytes)::BIGINT b FROM convs WHERE (a LIKE '%.%' OR a LIKE '%:%:%') AND NOT regexp_matches(a,'^([0-9a-f]{2}:){5}[0-9a-f]{2}$') AND b NOT IN ('255.255.255.255','0.0.0.0') AND a <> '0.0.0.0'`);

@@ -1,6 +1,7 @@
 // Small tests that need no engine and no case.
 // SPDX-License-Identifier: GPL-2.0-or-later
 import assert from "node:assert/strict";
+import { plain } from "../web/src/plain.ts";
 import { isProgram } from "../server/src/analysis.ts";
 import { readMessage } from "../server/src/detect.ts";
 import fs from "node:fs";
@@ -24,6 +25,20 @@ export async function unitTests() {
     assert.equal(readMessage(["email", "password", "comment"], ["a@b.example", "secret", "A long enough text"]), null);
     assert.equal(readMessage(["q", "email"], ["words to look for", "a@b.example"]), null);
     assert.equal(readMessage(["to", "message"], ["a@b.example", "short"]), null);
+  });
+  await check("a packet in plain words says only what the decoder said", () => {
+    const say = (proto: string, info: string, tf: number | null = null, code: number | null = null, decoded = true) => plain({ sn: "A", dn: "B", proto, info, tf, code, decoded });
+    assert.equal(say("DNS", "Standard query 0x287b A updates.brightdesk.example"), "A asks B: what is the address of updates.brightdesk.example?");
+    assert.equal(say("DNS", "Standard query response 0x287b A updates.brightdesk.example A 192.0.2.20"), "A answers B: updates.brightdesk.example has the address 192.0.2.20.");
+    assert.equal(say("DNS", "Standard query response 0x1 No such name A x.example SOA a.example"), "A tells B: there is no such name as x.example.");
+    assert.equal(say("TCP", "57461 \u2192 443 [SYN] Seq=0 Win=64240 Len=0", 2), "A knocks at port 443 (encrypted web) of B.");
+    assert.equal(say("TCP", "443 \u2192 57461 [SYN, ACK] Seq=0 Ack=1 Len=0", 18), "A answers on port 443 (encrypted web): yes, come in.");
+    assert.equal(say("TCP", "80 \u2192 5 [RST, ACK] Seq=1 Len=0", 20), "A refuses or breaks off the connection with B.");
+    assert.equal(say("TCP", "80 \u2192 5 [ACK] Seq=1 Ack=134 Win=1 Len=1460", 16), "A sends B 1,460 bytes, a piece of something longer.");
+    assert.equal(say("HTTP", "HTTP/1.1 404 Not Found", 24, 404), "The web server A answers B: there is no such page (404).");
+    assert.equal(say("ARP", "Who has 10.20.10.1? Tell 10.20.10.139"), "10.20.10.139 asks everyone on this network: which device has the address 10.20.10.1?");
+    assert.match(say("TLSv1.3", "Client Hello (SNI=a.example)"), /to a\.example \(B\)/);
+    assert.equal(say("GRYPHON", "whatever"), ""); assert.equal(say("DNS", "", null, null, false), "");
   });
   await check("scripts and answers of a web page are not programs, real ones are", () => {
     const b = (s: string) => Buffer.from(s, "latin1");
