@@ -45,6 +45,17 @@
    "file": "09-shared-wifi.pcapng",
    "title": "A shared office Wi-Fi",
    "look": "Open it together with 02: File, Open, choose both. A computer with another hardware address turns up. Who and what, Same device? shows why it is the same one."
+  },
+  {
+   "file": "10-event-laptop.pcapng",
+   "files": [
+    "10-event-laptop.pcapng",
+    "11-event-router.pcapng",
+    "12-event-server.pcapng",
+    "13-event-next-day.pcapng"
+   ],
+   "title": "One event, recorded in three places",
+   "look": "Statistics, Compare Captures. A laptop, its router and a distant server recorded the same traffic, and two of their clocks are wrong. A fourth capture is from the next day."
   }
  ]
 }

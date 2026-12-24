@@ -9,7 +9,7 @@ import { PcapngWriter, readCapture } from "./pcap.ts";
 import { refsFor, writeMixed } from "./slices.ts";
 
 export const FOLDER = path.join(ROOT, "samples");
-export interface Sample { file: string; title: string; look: string; size: number }
+export interface Sample { file: string; /** Captures that belong together. */ files?: string[]; title: string; look: string; size: number }
 export function samples(): Sample[] {
   try { return (JSON.parse(fs.readFileSync(path.join(FOLDER, "samples.json"), "utf8")).samples as Omit<Sample, "size">[]).filter((s) => fs.existsSync(path.join(FOLDER, s.file))).map((s) => ({ ...s, size: fs.statSync(path.join(FOLDER, s.file)).size })); } catch { return []; }
 }
@@ -40,6 +40,46 @@ export async function makeSamples(c: Case) {
     list.push({ file: s.file, title: s.title, look: s.look });
   }
   fs.writeFileSync(path.join(FOLDER, "samples.json"), JSON.stringify({ about: "Generated traffic. No real network, person or company is in these files.", samples: list }, null, 1) + "\n");
+}
+
+/** One event, recorded in three places, and the day after. What was done to the packets is known, so the comparison can be tested against it. */
+export const EVENT = {
+  files: ["10-event-laptop.pcapng", "11-event-router.pcapng", "12-event-server.pcapng", "13-event-next-day.pcapng"],
+  laptop: "10.20.10.31", outside: "198.51.100.10", server: "198.51.100.77",
+  /** Nanoseconds. The router's clock is fast, the server's is hours slow and runs a little too fast. */
+  router: { clock: 432_018_000_000n, travel: 400_000n, lose: 97 }, remote: { clock: -11_527_250_000_000n, travel: 4_000_000n, drift: 20e-6, lose: 61, hops: 5 },
+};
+const fold = (n: number) => { while (n > 0xffff) n = (n & 0xffff) + (n >>> 16); return n; };
+/** Rewrites addresses, ports and the hop counter of one IPv4 packet and corrects its checksums, as a router does. */
+export function reroute(d: Buffer, o: { src?: string; dst?: string; sport?: number; dport?: number; ttl?: number }): Buffer {
+  const b = Buffer.from(d), n = 14, h = (b[n] & 15) * 4, t = n + h, proto = b[n + 9], before: number[] = [], after: number[] = [], words = (at: number, len: number, into: number[]) => { for (let i = 0; i < len; i += 2) into.push(b.readUInt16BE(at + i)); };
+  words(n + 12, 8, before); if (proto === 6 || proto === 17) words(t, 4, before);
+  const ip = (s: string, at: number) => s.split(".").forEach((x, i) => { b[at + i] = +x; });
+  if (o.src) ip(o.src, n + 12); if (o.dst) ip(o.dst, n + 16);
+  if (o.ttl) b[n + 8] = Math.max(1, Math.min(255, b[n + 8] + o.ttl));
+  if (proto === 6 || proto === 17) { if (o.sport) b.writeUInt16BE(o.sport, t); if (o.dport) b.writeUInt16BE(o.dport, t + 2); }
+  words(n + 12, 8, after); if (proto === 6 || proto === 17) words(t, 4, after);
+  b.writeUInt16BE(0, n + 10); let sum = 0; for (let i = 0; i < h; i += 2) sum += b.readUInt16BE(n + i); b.writeUInt16BE(~fold(sum) & 0xffff, n + 10);
+  const c = proto === 6 ? t + 16 : proto === 17 ? t + 6 : 0;
+  if (c && !(proto === 17 && !b.readUInt16BE(c))) { let x = ~b.readUInt16BE(c) & 0xffff; before.forEach((w, i) => { x = fold(x + (~w & 0xffff) + after[i]); }); b.writeUInt16BE(~x & 0xffff, c); }
+  return b;
+}
+/** Needs the finished case "silent-harbor", like the other samples. */
+export async function makeEvent(c: Case) {
+  const E = EVENT, note = "Generated sample traffic for testing. Addresses and names are reserved for examples.", tmp = path.join(FOLDER, ".event"), lap = `(src='${E.laptop}' OR dst='${E.laptop}')`, load = async (where: string) => { writeMixed(c, await refsFor(c, where, 1e9), tmp); const l: { ts: bigint; d: Buffer }[] = []; readCapture(tmp, (p) => l.push({ ts: p.ts, d: Buffer.from(p.data) })); fs.rmSync(tmp); return l; };
+  const day = `item=1 AND ts >= ${at("2026-03-02T13:40:00")} AND ts < ${at("2026-03-02T16:10:00")}`, mine = await load(`${day} AND ${lap}`), other = await load(`${day} AND (src='10.20.10.108' OR dst='10.20.10.108')`), later = await load(`item=1 AND ts >= ${at("2026-03-03T14:00:00")} AND ts < ${at("2026-03-03T15:00:00")} AND ${lap}`);
+  const addr = (d: Buffer, o: number) => `${d[o]}.${d[o + 1]}.${d[o + 2]}.${d[o + 3]}`, local = (a: string) => a.startsWith("10.") || a.startsWith("255.") || a.startsWith("0."), v4 = (d: Buffer) => d.readUInt16BE(12) === 0x0800;
+  let seed = 7; const rand = () => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x7fffffff; }, jitter = () => BigInt(Math.round(rand() * 60_000)), write = (name: string, l: { ts: bigint; d: Buffer }[]) => { l.sort((p, q) => (p.ts < q.ts ? -1 : p.ts > q.ts ? 1 : 0)); const w = new PcapngWriter(path.join(FOLDER, name), note), i = w.addInterface(1, name.slice(9, -7)); for (const p of l) w.addPacket(i, p.ts, p.d, p.d.length, p.d.length, null); w.close(); return l.length; };
+  const translate = (d: Buffer, out: boolean, ttl: number) => { const t = 14 + (d[14] & 15) * 4, p = d.readUInt16BE(out ? t : t + 2), np = 1024 + ((p * 7 + 911) % 60000); return out ? reroute(d, { src: E.outside, sport: np, ttl }) : reroute(d, { dst: E.outside, dport: np, ttl }); };
+  const router: { ts: bigint; d: Buffer }[] = [], remote: { ts: bigint; d: Buffer }[] = [], t0 = mine[0].ts; let k = 0, lostRouter = 0, lostRemote = 0;
+  for (const p of [...mine, ...other]) {
+    if (!v4(p.d)) continue; const s = addr(p.d, 26), t = addr(p.d, 30), out = local(s); if (local(s) && local(t)) continue;
+    k++; const sign = out ? 1n : -1n;
+    if (k % E.router.lose === 0) lostRouter += +(p.d !== undefined); else router.push({ ts: p.ts + E.router.clock + sign * E.router.travel + sign * jitter(), d: translate(p.d, out, out ? -1 : 1) });
+    if ((out ? t : s) !== E.server) continue;
+    if (k % E.remote.lose === 0) lostRemote++; else { const real = p.ts + sign * E.remote.travel + sign * jitter(); remote.push({ ts: real + E.remote.clock + BigInt(Math.round(Number(real - t0) * E.remote.drift)), d: translate(p.d, out, out ? -E.remote.hops : E.remote.hops) }); }
+  }
+  console.log(write(E.files[0], mine), write(E.files[1], router), write(E.files[2], remote), write(E.files[3], later), "packets, left out:", lostRouter, lostRemote);
 }
 
 /** A capture with as many packets as asked for: the office morning again and again, each time as another office, four hours later. */

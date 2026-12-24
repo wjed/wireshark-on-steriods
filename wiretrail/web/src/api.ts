@@ -5,8 +5,11 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 const KEY = document.querySelector<HTMLMetaElement>('meta[name="wiretrail-key"]')!.content;
 export type Role = "field" | "intake" | "analysis" | "review";
 let role: Role = (localStorage.getItem("role") as Role) || "analysis";
-export const getRole = () => role;
-export const setApiRole = (r: Role) => { role = r; localStorage.setItem("role", r); };
+let acting: Role | null = null;
+export const getRole = () => acting ?? role;
+export const setApiRole = (r: Role) => { role = r; };
+/** Does one thing in another role, such as opening a file, which only Intake may do. */
+export async function asRole<T>(r: Role, run: () => Promise<T>): Promise<T> { const before = acting; acting = r; try { return await run(); } finally { acting = before; } }
 
 let person = localStorage.getItem("person") ?? "";
 export const getPerson = () => person;
@@ -15,7 +18,7 @@ export const pk = (n: number) => `${(n ?? 0).toLocaleString("en-US")} packet${n 
 
 export async function raw(path: string, init: RequestInit = {}): Promise<Response> {
   let r: Response;
-  try { r = await fetch(`/api${path}`, { ...init, headers: { "X-Wiretrail": KEY, "X-Role": role, ...(person ? { "X-Person": encodeURIComponent(person) } : {}), ...(init.headers ?? {}) } }); }
+  try { r = await fetch(`/api${path}`, { ...init, headers: { "X-Wiretrail": KEY, "X-Role": getRole(), ...(person ? { "X-Person": encodeURIComponent(person) } : {}), ...(init.headers ?? {}) } }); }
   catch (e) { if ((e as Error).name === "AbortError") throw e; throw new Error(`The ${APP} service is not answering. Is its window still open?`); }
   if (!r.ok) { const b = await r.json().catch(() => ({ error: `The service answered ${r.status}.` })); throw new Error(b.error); }
   return r;

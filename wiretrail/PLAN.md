@@ -138,3 +138,16 @@ Last full rehearsal: December 23, 2026, evening, with the five files dropped ont
 | Insights in ordinary places | The packet details name the alert a packet belongs to (`alertsOf` in leads.ts). Right-click, Insights: who is it? | done |
 | Wireshark's colors are the default | Taken from `resources/themes/wireshark/theme.jsonc`. Toolbar pictures from `doc/wsug_src/images/toolbar`, without the fin | done |
 | Themes | All colors are variables in `style.css`, one block for each theme. `theme.ts` lists them. Midnight is black and charcoal now | done |
+
+## Round seven: several recorders, and a pass over everything
+
+| What | Done when | State |
+|---|---|---|
+| Merge | File, Merge adds captures to an open case. An evidence case takes them in through Intake, with their authority | done |
+| The same packet twice | A fingerprint from what a router leaves alone (`prints.ts`): TCP numbers, or the content for UDP, ICMP and ARP. `merge.ts` pairs them by nearest time after the clock error is known | done. Not possible: packets recorded before the network card cut them up, and UDP that was cut off by a snapshot length |
+| Clock error and travel time | Told apart by the hop counter, which shows the direction. A clock that runs too fast is measured as a slope | done, exact to 0.1 ms on the test event |
+| Told once | An alert whose connections another recorder has too becomes one line, "Also recorded in item B" | done |
+| Bytes in packets | `frame contains` and Find by bytes no longer decode anything (`search-worker.ts`) | done, 13 s became under 1 s for 2 million packets |
+| Opening faster | Tried and dropped, because measured slower: taking decoded parts in while others decode (58 s instead of 47 s), and writing packet references in one join instead of an update (59 s) | stays as it was |
+| Roles | A role counts only in the case windows, where it can be seen. Elsewhere the person at the screen is the analyst | done |
+| 3D | Follow a finding: its connections light up, everything else steps back | done |

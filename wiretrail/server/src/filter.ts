@@ -155,6 +155,8 @@ const both = (field: string, make: (f: string) => string, glue: string) => {
 };
 
 function has(field: string): string {
+  if (field === "wr.seen") return "(id IN (SELECT id FROM sight))";
+  if (field === "wr.again") return "(id IN (SELECT id FROM sight WHERE other < item))";
   if (PROTOCOLS.has(field)) return `COALESCE(contains(':' || frame_protocols || ':', ':${field}:'), false)`;
   if (PRESENCE[field]) return `(${PRESENCE[field]} IS NOT NULL)`;
   if (OWN[field] && field.startsWith("frame.")) return "true";
@@ -173,13 +175,19 @@ function compare(field: string, op: string, v: Value, names: Names): string {
   if (op === "===" || op === "!==" || op === "~=") throw new NotHere(op);
   if (op === "!=") {                          // every value differs, and there is one
     const any = compare(field, "==", v, names);
-    return field === "wr.item" ? `(NOT ${any})` : `(${has2(field)} AND NOT ${any})`;
+    return field === "wr.item" || field === "wr.seen" ? `(NOT ${any})` : `(${has2(field)} AND NOT ${any})`;
   }
   if (field === "wr.item") {
     if (op !== "==") throw new FilterError("wr.item can only be compared with == or !=.");
     const item = names.item(v.text);
     if (item === null) throw new FilterError(`There is no evidence item ${v.text}.`);
     return `(item = ${item})`;
+  }
+  if (field === "wr.seen") {                // the packet was also recorded in another capture
+    if (op !== "==") throw new FilterError("wr.seen can only be compared with == or !=.");
+    const other = names.item(v.text);
+    if (other === null) throw new FilterError(`There is no evidence item ${v.text}.`);
+    return `(id IN (SELECT id FROM sight WHERE other=${other}))`;
   }
   if (field === "wr.app") {                 // the protocol of the whole conversation, not of one packet
     if (op !== "==") throw new FilterError("wr.app can only be compared with ==.");

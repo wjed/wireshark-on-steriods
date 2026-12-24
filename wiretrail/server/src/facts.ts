@@ -90,6 +90,9 @@ export class Facts {
     await this.run(`CREATE TABLE IF NOT EXISTS zeek (id BIGINT, item INTEGER, part SMALLINT, log VARCHAR, ts BIGINT, uid VARCHAR, conv INTEGER, num INTEGER, w0 BIGINT, w1 BIGINT, json VARCHAR)`);
     await this.run(`CREATE TABLE IF NOT EXISTS flow_out (run VARCHAR, kind VARCHAR, n INTEGER, route VARCHAR, output VARCHAR, json VARCHAR)`);
     await this.run(`CREATE TABLE IF NOT EXISTS flow_ref (run VARCHAR, n INTEGER, src BIGINT)`);
+    // The same packet in several captures: a fingerprint for each packet, and who else recorded it, how much later.
+    await this.run(`CREATE TABLE IF NOT EXISTS prints (id BIGINT, item INTEGER, fp UBIGINT, kind TINYINT, ts BIGINT, stamp VARCHAR)`);
+    await this.run(`CREATE TABLE IF NOT EXISTS sight (id BIGINT, item INTEGER, oid BIGINT, other INTEGER, dt BIGINT)`);
     // The analysis fills this one. It has to exist before, because lists show host names.
     await this.run(`CREATE TABLE IF NOT EXISTS hosts (item INTEGER, ip VARCHAR, mac VARCHAR, local BOOLEAN, name VARCHAR)`);
   }

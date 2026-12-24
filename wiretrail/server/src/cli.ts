@@ -7,7 +7,7 @@ import { Case } from "./case.ts";
 import { DATA, ROOT } from "./config.ts";
 import { setMemoryLimit, sharkd, stopEngines } from "./engine.ts";
 import { packetDetail } from "./slices.ts";
-import { makeHuge, makeSamples } from "./samples.ts";
+import { makeEvent, makeHuge, makeSamples } from "./samples.ts";
 import { packetList } from "./views.ts";
 import { startZeek, zeekVersion } from "./zeek.ts";
 
@@ -47,6 +47,7 @@ if (cmd === "analyze") {              // only the analysis again, for work on th
   console.log(`${z.lines} lines, ${z.tied} of ${z.tieable} tied, ${z.seconds.toFixed(0)} s`);
   c.close();
 } else if (cmd === "samples") { const c = await Case.open("silent-harbor"); await makeSamples(c); c.close(); }
+else if (cmd === "event") { const c = await Case.open("silent-harbor"); await makeEvent(c); c.close(); }
 else if (cmd === "huge") { const t = performance.now(), n = Math.round(Number(folder ?? 5) * 1e6), f = await makeHuge(n); console.log(`${f}\n${(fs.statSync(f).size / 1e9).toFixed(2)} GB in ${((performance.now() - t) / 1000).toFixed(0)} s`); }
 else if (cmd === "ai-test") await aiTest(folder ?? "silent-harbor");
 else if (cmd === "measure") await measure(folder ?? path.join(DATA, "demo", "silent-harbor"));

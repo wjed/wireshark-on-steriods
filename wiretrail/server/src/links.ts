@@ -15,10 +15,10 @@ const WITHIN_MS = 2000;
 
 export async function findLinks(c: Case): Promise<Links> {
   // The same server and port, the same number of bytes both ways, and a start within two seconds.
-  const rows = await c.facts.rows<any>(`SELECT x.conv xc, y.conv yc, x.item xi, y.item yi, x.a xa, y.a ya, x.aport xp, y.aport yp, x.b server, x.bport sport, x.out_bytes sent, x.in_bytes received, ((y.t0-x.t0)/1000000.0)::DOUBLE apart, x.sni, x.ja4, y.ja4 yj,
+  const rows = await c.facts.rows<any>(`WITH two AS MATERIALIZED (SELECT b, bport, out_bytes, in_bytes FROM convs WHERE proto='tcp' AND answered AND packets >= 6 GROUP BY ALL HAVING count(DISTINCT item) > 1), k AS MATERIALIZED (SELECT v.* FROM convs v JOIN two USING (b, bport, out_bytes, in_bytes) WHERE v.proto='tcp' AND v.answered AND v.packets >= 6)
+    SELECT x.conv xc, y.conv yc, x.item xi, y.item yi, x.a xa, y.a ya, x.aport xp, y.aport yp, x.b server, x.bport sport, x.out_bytes sent, x.in_bytes received, ((y.t0-x.t0)/1000000.0)::DOUBLE apart, x.sni, x.ja4, y.ja4 yj,
       x.proto xproto, x.first_num xf, x.last_num xl, y.first_num yf, y.last_num yl, x.t0::VARCHAR xt, y.t0::VARCHAR yt
-    FROM convs x JOIN convs y ON x.b=y.b AND x.bport=y.bport AND x.item<y.item AND x.proto='tcp' AND y.proto='tcp' AND x.out_bytes=y.out_bytes AND x.in_bytes=y.in_bytes AND abs(x.t0-y.t0) <= ${WITHIN_MS}000000
-    WHERE x.answered AND y.answered AND x.packets >= 6 ORDER BY x.t0`);
+    FROM k x JOIN k y ON x.b=y.b AND x.bport=y.bport AND x.out_bytes=y.out_bytes AND x.in_bytes=y.in_bytes AND x.item<y.item AND abs(x.t0-y.t0) <= ${WITHIN_MS}000000 ORDER BY x.t0`);
   // Two different connections can carry equally little. Then the port or the TLS fingerprint has to agree as well.
   const good = rows.filter((r) => (r.xp === r.yp || r.sent > 100_000) && (!r.ja4 || !r.yj || r.ja4 === r.yj));
   const seen = new Set<string>(), shared: Shared[] = [];

@@ -73,3 +73,9 @@ In the packet list, right-click a web request, **Trace This Conversation**. Byte
 - **"Who pressed the button?"** The log records the role and the name typed at the top. There are no logins. Real use would need them.
 - **"Can an analyst read bystanders' traffic?"** No. An analyst can ask for one conversation. Review decides, and the log names both addresses.
 - **"What did it get wrong?"** `docs/SPLIT.md` lists where splitting changes a decode. The detectors were tried on a second generated case without tuning, but it comes from the same generator, so it says little about real networks.
+
+## If there are two minutes left: several recorders
+
+1. **File**, **Open Sample**, **One event, recorded in three places**. A line above the list says that the clocks disagree. Click **Compare and line up**.
+2. "The laptop, its router and the server recorded the same packets. The router's clock is seven minutes fast, the server's three hours slow, and it even runs too fast. Nobody told the program. It read that from the packets."
+3. **Line up with item A**, then Esc. Click a packet: "Item B recorded it too, half a millisecond later." Click that, and you stand on the same packet at the router, with another address.

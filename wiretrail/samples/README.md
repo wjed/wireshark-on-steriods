@@ -13,6 +13,7 @@ Generated traffic for trying things out. No real network, person or company is i
 | `07-phone-call.pcapng` | An internet phone call that can be played. The voices are computer-made |
 | `08-encrypted-upload.pcapng` | The first packets of a 48 MB upload |
 | `09-shared-wifi.pcapng` | The computer of 02 in another network, with another hardware address |
+| `10-event-laptop.pcapng` to `13-event-next-day.pcapng` | One event, recorded by a laptop, its router and a distant server, with two wrong clocks and some packets missing, and the same laptop a day later. Open them together, then Statistics, Compare Captures |
 
 **For huge volumes:** File, Make a Huge Test Capture. Or `node dist/cli.mjs huge 10` for ten million packets. It repeats 01 under other addresses, with correct checksums, as fast as the disk can write.
 

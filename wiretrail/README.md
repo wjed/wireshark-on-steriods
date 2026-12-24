@@ -35,6 +35,7 @@ The window is Wireshark's: the same menus, toolbar, colors and keys. What Wiresh
 | **3D** | Through time: devices in the middle, servers around them, time going up, and what repeats becomes a ladder. Play shows the traffic moving. Choose an address, and everything else steps back. Landscape: one row for each device, as high as what it sent. Ports: every connection as a point, where a port scan draws a line across the network |
 | **Find anywhere** | Ctrl+Shift+F: one word, looked for in devices, names, files, accounts, alerts, Zeek lines and packets |
 | **Overview** | Charts that build themselves. Every bar is a filter |
+| **Compare Captures** | File, Merge puts several captures into one list, in order of time. If they recorded the same event, the same packets are recognized, also behind a router that changed the addresses. Then Statistics, Compare Captures shows when each one recorded, whose clock is wrong and by how much, which packets one recorder missed, and what changed between two days. Clocks are lined up on request, in the results only, and it can be taken back |
 | **Packets** | Wireshark's window over the whole case: packet list, details and bytes, display filters with completion, right-click menus, follow stream, coloring rules, any field as a column, Statistics, I/O graphs, stream graphs, expert information. Drop any capture on it to open it |
 | **Zeek logs** | The real Zeek reads the released packets. Every line of every log opens the packets it came from, and shows which packet field each value stands for |
 | **Pipeline** | Records go through routes and steps: rename, mask, drop, sample, sum up, look up. Before and after for every step, on real records. Whole runs write JSON, CSV, Splunk or Elastic files on this PC. This is Wiretrail's own engine. It is not Cribl and is not made by Cribl |
@@ -72,6 +73,7 @@ node dist/tests.mjs unit     seconds
 node dist/tests.mjs case     a small case end to end: filters by both routes, sealing, tampering, the service
 node dist/tests.mjs full     both finished demonstration cases against their truth files, and the speed limits
 node dist/tests.mjs native <case>      coloring, hierarchy, conversations, endpoints and expert notes against tshark
+node dist/tests.mjs merge              one event from three recorders with known clock errors and losses
 node dist/tests.mjs transform <case>   Zeek against Wireshark, the lock, and every pipeline
 node dist/tests.mjs any 40/0     every 40th of Wireshark's sample captures through every screen
 node dist/tests.mjs volume <file>    one huge capture, with times

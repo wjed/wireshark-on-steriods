@@ -19,6 +19,7 @@ import { coloringRules, statistics } from "./stats.ts";
 import { entities, entityPage, exportRows, findPacket, graph, minimap, overview, packetList, positionOf } from "./views.ts";
 import * as ai from "./ai.ts";
 import { FOLDER as SAMPLES, makeHuge, samples } from "./samples.ts";
+import { alignClocks, compareAll, comparePair, sightings } from "./merge.ts";
 import { alertsOf, exportIndicators, findAnywhere, firstLook, indicatorKinds, indicators, beam, ports, space, sweep } from "./leads.ts";
 import { catalog, preview, runFile, runFlow, runRecords, sources } from "./flows.ts";
 import { startZeek, trace, zeekLine, zeekLines, zeekStatus, zeekVersion } from "./zeek.ts";
@@ -138,7 +139,7 @@ on("PUT", "/cases/:id/items/:letter/file", async (x) => { need(x.role, ["intake"
 on("POST", "/samples", async (x) => {
   const names = ((await x.body()).files ?? []) as string[], known = samples(), list = known.filter((s) => names.includes(s.file));
   if (!list.length) throw new CaseError("There is no such sample.", 404);
-  return openQuick(list.length === 1 ? list[0].title : `Samples: ${list.map((s) => s.file.slice(0, 2)).join(", ")}`, list.map((s) => path.join(SAMPLES, s.file)), "Generated sample that comes with the app");
+  return openQuick(list.length === 1 ? list[0].title : `Samples: ${list.map((s) => s.file.slice(0, 2)).join(", ")}`, list.flatMap((s) => s.files ?? [s.file]).map((f) => path.join(SAMPLES, f)), "Generated sample that comes with the app");
 });
 on("GET", "/samples/huge", async () => ({ making }));
 on("POST", "/samples/huge", async (x) => {
@@ -165,6 +166,10 @@ on("POST", "/cases/:id/take-in", async (x) => {
   return { ok: true };
 });
 on("POST", "/cases/:id/show-folder", async (x) => { const c = await openCase(x.p[0]); if (c.info.deliveryFolder) spawn("explorer.exe", [c.info.deliveryFolder], { detached: true, stdio: "ignore" }).unref(); return { ok: true }; });
+on("GET", "/cases/:id/captures", async (x) => compareAll(await openCase(x.p[0])));
+on("GET", "/cases/:id/captures/:a/:b", async (x) => comparePair(await openCase(x.p[0]), x.p[1], x.p[2]));
+on("POST", "/cases/:id/align", async (x) => ({ changed: alignClocks(await openCase(x.p[0]), str((await x.body()).reference, 4), x.role) }));
+on("POST", "/cases/:id/items/:letter/clock/reset", async (x) => { (await openCase(x.p[0])).resetClock(x.p[1], x.role); return { ok: true }; });
 on("POST", "/cases/:id/items/:letter/clock", async (x) => { (await openCase(x.p[0])).applyClock(x.p[1], x.role); return { ok: true }; });
 on("POST", "/cases/:id/items/:letter/sealed", async (x) => { const b = await x.body(); (await openCase(x.p[0])).decideSealed(x.p[1], b.open === true, str(b.reason, 1000), x.role); return { ok: true }; });
 on("POST", "/cases/:id/items/:letter/open", async (x) => { const b = await x.body(); (await openCase(x.p[0])).openHidden(x.p[1], str(b.pair, 200), str(b.reason, 1000), x.role); return { ok: true }; });
@@ -185,7 +190,7 @@ on("GET", "/cases/:id/custody", async (x) => { const c = await openCase(x.p[0]);
 on("POST", "/cases/:id/verify", async (x) => (await openCase(x.p[0])).verifyEvidence(x.role, undefined));
 on("POST", "/cases/:id/check-again", async (x) => checkAgain(await openCase(x.p[0]), x.role));
 
-const OWN_FIELDS = [["wr.item", `${APP}: evidence item`], ["wr.conv", `${APP}: conversation number`], ["wr.addr", `${APP}: any address of the packet`], ["wr.src", `${APP}: source address`], ["wr.dst", `${APP}: destination address`], ["wr.proto", `${APP}: text of the Protocol column`], ["wr.app", `${APP}: protocol of the whole conversation`], ["wr.layer", `${APP}: a protocol in the list of layers`], ["wr.line", `${APP}: packets behind one line of Zeek`], ["wr.expert", `${APP}: one expert message, word for word`], ["frame.coloring_rule.name", "Coloring rule"]].map(([f, n]) => ({ f, n, t: 0 }));
+const OWN_FIELDS = [["wr.item", `${APP}: evidence item`], ["wr.conv", `${APP}: conversation number`], ["wr.addr", `${APP}: any address of the packet`], ["wr.src", `${APP}: source address`], ["wr.dst", `${APP}: destination address`], ["wr.proto", `${APP}: text of the Protocol column`], ["wr.app", `${APP}: protocol of the whole conversation`], ["wr.layer", `${APP}: a protocol in the list of layers`], ["wr.line", `${APP}: packets behind one line of Zeek`], ["wr.seen", `${APP}: also recorded in another capture, or in the one named`], ["wr.again", `${APP}: a copy of a packet that an earlier item has already`], ["wr.expert", `${APP}: one expert message, word for word`], ["frame.coloring_rule.name", "Coloring rule"]].map(([f, n]) => ({ f, n, t: 0 }));
 const sortOf = (x: Ctx) => ({ by: q(x, "sort") || "time", down: q(x, "down") === "1" });
 const q = (x: Ctx, name: string) => x.url.searchParams.get(name) ?? "";
 const int = (x: Ctx, name: string, fallback: number, max: number) => { const n = parseInt(q(x, name), 10); return Number.isFinite(n) ? Math.max(0, Math.min(max, n)) : fallback; };
@@ -197,7 +202,7 @@ on("GET", "/cases/:id/minimap", async (x) => minimap(await openCase(x.p[0]), q(x
 on("GET", "/cases/:id/find", async (x) => findPacket(await openCase(x.p[0]), q(x, "filter"), q(x, "how"), q(x, "value").slice(0, 2000), q(x, "from"), q(x, "back") === "1", sortOf(x)));
 on("GET", "/cases/:id/stats/:what", async (x) => statistics(await openCase(x.p[0]), x.p[1], q(x, "filter"), Object.fromEntries(x.url.searchParams)));
 on("GET", "/complete", async (x) => { const s = q(x, "start").toLowerCase(); return [...OWN_FIELDS.filter((f) => f.f.startsWith(s)), ...(await completeField(q(x, "start")))]; });
-on("GET", "/cases/:id/packet/:item/:num", async (x) => { const c = await openCase(x.p[0]), d = await packetDetail(c, x.p[1], Number(x.p[2]) | 0, q(x, "whole") === "1"); return { ...d, alerts: await alertsOf(c, d.conv) }; });
+on("GET", "/cases/:id/packet/:item/:num", async (x) => { const c = await openCase(x.p[0]), d = await packetDetail(c, x.p[1], Number(x.p[2]) | 0, q(x, "whole") === "1"); const [alerts, seen] = await Promise.all([alertsOf(c, d.conv), c.items.length > 1 ? sightings(c, x.p[1], Number(x.p[2]) | 0) : []]); return { ...d, alerts, seen }; });
 on("GET", "/cases/:id/follow/:item/:num/:kind", async (x) => { if (!/^[A-Z0-9]{2,12}$/i.test(x.p[3])) throw new CaseError("There is no such stream."); return followStream(await openCase(x.p[0]), x.p[1], Number(x.p[2]) | 0, x.p[3]); });
 on("GET", "/cases/:id/check", async (x) => { const c = await openCase(x.p[0]), f = q(x, "filter"); const { plan } = await import("./filter.ts"); const p = plan(f, c.names); const problem = p.engine ? await checkFilter(p.engine) : ""; return { ok: !problem, problem, by: p.engine ? (p.sql === "true" ? "engine" : "both") : "database" }; });
 on("GET", "/cases/:id/first-look", async (x) => firstLook(await openCase(x.p[0])));

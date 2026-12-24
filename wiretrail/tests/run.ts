@@ -22,6 +22,7 @@ import { flowTests } from "./flow.ts";
 import { leadTests } from "./leads.ts";
 import { nativeTests } from "./native.ts";
 import { tally } from "./check.ts";
+import { mergeTests } from "./merge.ts";
 import { look } from "./look.ts";
 import { sampleTests } from "./samples.ts";
 import { splitTest } from "./split.ts";
@@ -44,6 +45,7 @@ else if (what === "case") {
 else if (what === "volume") await volumeTest(arg);
 else if (what === "native") { const c = await Case.open(arg); await nativeTests(c, (process.argv[4] ?? "C").split(",")); await sharkd.forget(""); c.close(); }
 else if (what === "samples") await sampleTests(arg === "1/1" ? "" : arg);
+else if (what === "merge") await mergeTests();
 else if (what === "look") await look(process.argv.slice(3));
 else if (what === "leads") { const c = await Case.open(arg); await leadTests(c, JSON.parse(fs.readFileSync(path.join(DATA, "demo", arg, "truth.json"), "utf8"))); await sharkd.forget(""); c.close(); }
 else if (what === "transform") { const c = await Case.open(arg); await transformTests(c); await sharkd.forget(""); c.close(); }

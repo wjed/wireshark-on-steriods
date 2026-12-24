@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import { Worker } from "node:worker_threads";
 import { CORES, engineEnv, tool } from "./config.ts";
 import { FIELDS, SEP } from "./fields.ts";
 
@@ -173,6 +174,23 @@ export async function inParallel<T, R>(jobs: T[], width: number, run: (job: T, l
     while (next < jobs.length) { const i = next++; out[i] = await run(jobs[i], lane); }
   }));
   return out;
+}
+
+/** Filters that only ask for bytes anywhere in the packet. Null for everything else, which the engine answers. */
+export function byteSearch(filter: string): { needle: Buffer; nocase: boolean } | null {
+  let m = /^frame contains "((?:[^"\\]|\\["\\])+)"$/.exec(filter);
+  if (m) return { needle: Buffer.from(m[1].replace(/\\(["\\])/g, "$1")), nocase: false };
+  if ((m = /^frame contains ((?:[0-9a-f]{2}:)+(?:[0-9a-f]{2})?)$/i.exec(filter))) return { needle: Buffer.from(m[1].replace(/:/g, ""), "hex"), nocase: false };
+  if ((m = /^frame matches "((?:[^"\\]|\\["\\])+)"$/.exec(filter))) {
+    const re = m[1].replace(/\\(["\\])/g, "$1");
+    if (/^[\x20-\x7e]+$/.test(re) && /^(?:[^.*+?^${}()|[\]\\]|\\[.*+?^${}()|[\]\\])+$/.test(re)) return { needle: Buffer.from(re.replace(/\\(.)/g, "$1")), nocase: true };
+  }
+  return null;
+}
+export function searchParts(files: { key: string; file: string; size: number }[], what: { needle: Buffer; nocase: boolean }, width: number): Promise<Map<string, number[]>> {
+  const lanes: (typeof files)[] = Array.from({ length: Math.max(1, Math.min(width, files.length)) }, () => []), load = lanes.map(() => 0), out = new Map<string, number[]>();
+  for (const f of [...files].sort((a, b) => b.size - a.size)) { const k = load.indexOf(Math.min(...load)); lanes[k].push(f); load[k] += f.size; }
+  return Promise.all(lanes.map((l) => new Promise<void>((ok, bad) => { const w = new Worker(new URL("./search-worker.mjs", import.meta.url), { workerData: { files: l, ...what } }); w.on("message", (r) => out.set(r.key, r.rows)); w.on("error", bad); w.on("exit", (code) => (code ? bad(new Error("The search ended early.")) : ok())); }))).then(() => out);
 }
 
 /** The payload of each UDP packet that matches, as [packet, hex]. */

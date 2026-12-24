@@ -23,7 +23,7 @@ export interface SplitJob {
   source: string; outDir: string; parts: number;
   policy: SplitPolicy;
   /** Added to every time stamp: how far the collecting clock was behind. */
-  clockOffsetNs: string;
+  clockOffsetNs: string; clockRate?: number; clockBaseNs?: string;
   /** A separate TLS key log that came with the item. */
   keylog?: string;
 }
@@ -55,7 +55,7 @@ interface Layers {
   v: 0 | 4 | 6; sport: number; dport: number; fragment: boolean; inner: number;
 }
 
-const L: Layers = { net: 0, transport: 0, proto: 0, headerEnd: 0, v: 0, sport: 0, dport: 0, fragment: false, inner: 0 };
+export const L: Layers = { net: 0, transport: 0, proto: 0, headerEnd: 0, v: 0, sport: 0, dport: 0, fragment: false, inner: 0 };
 
 /** Finds the headers. Returns false for a link type this splitter does not know. */
 export function findLayers(link: number, d: Buffer): boolean {
@@ -182,7 +182,7 @@ const multicast4 = (ip: number) => ip >>> 28 === 14 || ip === 0xffffffff || ip =
 
 export function split(job: SplitJob, progress?: (packets: number, fraction: number) => void): SplitResult {
   const { policy } = job;
-  const start = BigInt(policy.start), end = BigInt(policy.end), shift = BigInt(job.clockOffsetNs);
+  const start = BigInt(policy.start), end = BigInt(policy.end), shift = BigInt(job.clockOffsetNs), rate = job.clockRate ?? 0, base = BigInt(job.clockBaseNs ?? 0);
   fs.mkdirSync(job.outDir, { recursive: true });
   const load: number[] = new Array(job.parts).fill(0);
   const assign = new Assigner(load);
@@ -235,7 +235,7 @@ export function split(job: SplitJob, progress?: (packets: number, fraction: numb
 
   const each = (p: RawPacket) => {
     const d = p.data;
-    const ts = p.ts + shift;
+    const moved = p.ts + shift, ts = rate ? moved + BigInt(Math.round(rate * Number(moved - base))) : moved;
     result.packets++;
     seen += d.length + 32;
     if (progress && result.packets % 50_000 === 0) progress(result.packets, Math.min(1, seen / size));

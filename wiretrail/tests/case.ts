@@ -40,7 +40,7 @@ export async function caseTests(id: string, truthFile: string, full: boolean) {
   // The truth file ------------------------------------------------------------------------------
   const EXPECT: [string, string, (x: any) => boolean][] = [
     ["download", "program", (x) => x.item === "A" && x.data.sha256 === event("download").sha256], ["checkin", "checkin", (x) => x.item === "A" && x.whoName === truth.laptop], ["scan", "scan", (x) => x.whoName === truth.laptop],
-    ["password", "password", (x) => x.item === "A" && x.whoName === truth.laptop], ["ftp-file", "samefile", (x) => x.data.sha256 === truth.stolen_file_sha256], ["upload", "upload", (x) => x.item === "A" && x.whoName === truth.laptop], ["relay-in", "samefile", (x) => x.data.sha256 === event("relay-in").sha256],
+    ["password", "password", (x) => x.item === "A" && x.whoName === truth.laptop], ["ftp-file", "samefile", (x) => x.data.sha256 === truth.stolen_file_sha256 && x.data.transfers.length === 4], ["upload", "upload", (x) => x.item === "A" && x.whoName === truth.laptop], ["relay-in", "samefile", (x) => x.data.sha256 === event("relay-in").sha256],
     ["dns-hidden", "dns", (x) => x.whoName === truth.laptop], ["relay-out", "upload", (x) => x.item === "C"], ["office-checkin", "checkin", (x) => x.item === "B" && x.whoName === truth.laptop], ["webmail", "formfile", (x) => x.item === "B" && x.data.sha256 === truth.stolen_file_sha256], ["call", "call", (x) => x.item === "B"], ["home-contact", "near", (x) => x.item === "D"],
   ];
   for (const [key, detector, test] of EXPECT) await check(`finds planted event "${key}" with the right packets`, async () => {

@@ -208,7 +208,7 @@ export async function space(c: Case, slices: number, letter: string) {
   const named = new Set(strong.flatMap((x) => { const i = c.names.item(x.item)!; return [id(i, x.who), ...(x.other ? [id(i, x.other)] : [])]; }));   // the addresses an alert is about, not everyone it touched
   const node = (item: number, ip: string, b: number) => { const k = id(item, ip); let n = nodes.get(k); if (!n) nodes.set(k, (n = { id: k, i: nodes.size, ip, item: c.letterOf(item), label: names(item, ip), kind: local.has(`${item}/${ip}`) || priv(ip) ? "device" : "server", bytes: 0, mark: named.has(k), filter: priv(ip) ? inItem(c, item, `wr.addr == ${t(ip)}`) : addr(ip) })); if (n.label === ip) n.label = names(item, ip); n.bytes += b; return n.i; };
   const beams = rows.map((r) => [node(r.item, r.a, r.bytes), node(r.item, r.b, r.bytes), r.s, r.n, r.bytes, r.o, r.m ?? -1, r.item, r.app ?? ""]);
-  return { nodes: [...nodes.values()], beams, alerts: strong.map((x) => ({ id: x.id, title: x.title, severity: x.severity })), t0: Number(a / 1000000n), step: Number(step) / 1e6, slices, only: letter, letters: c.items.map((i) => i.letter), shown: rows.length, total: rows[0]?.total ?? 0, ms: Math.round(performance.now() - start) };
+  return { nodes: [...nodes.values()], beams, alerts: strong.map((x) => ({ id: x.id, title: x.title, severity: x.severity, item: x.item, t: Number(BigInt(x.start) / 1000n) / 1000 })), t0: Number(a / 1000000n), step: Number(step) / 1e6, slices, only: letter, letters: c.items.map((i) => i.letter), shown: rows.length, total: rows[0]?.total ?? 0, ms: Math.round(performance.now() - start) };
 }
 
 /** Every connection as a point: when, to which port, to which address. Someone who tries many doors draws a line or a wall. */
@@ -221,7 +221,7 @@ export async function ports(c: Case, letter: string) {
   const key = (ip: string) => (ip.includes(":") ? `z${ip}` : ip.split(".").map((x) => x.padStart(3, "0")).join(".")), servers = [...new Set(rows.map((r) => r.b as string))].sort((x, y) => (key(x) < key(y) ? -1 : 1)), at = new Map(servers.map((x, i) => [x, i]));
   const t0 = rows.reduce((m, r) => Math.min(m, r.t), Infinity), t1 = rows.reduce((m, r) => Math.max(m, r.t), 0), label = new Map<string, string>();
   for (const r of rows) if (!label.has(r.b)) label.set(r.b, names(r.item, r.b));
-  return { servers: servers.map((ip) => ({ ip, label: label.get(ip)! })), points: rows.map((r) => [r.conv, r.item, r.a, at.get(r.b), r.p, r.t, r.bytes, r.app, r.ok, marks.get(r.conv) ?? -1, names(r.item, r.a)]), alerts: strong.map((x) => ({ id: x.id, title: x.title, severity: x.severity })), t0, t1, total: rows[0]?.total ?? 0, letters: c.items.map((i) => i.letter), ms: Math.round(performance.now() - start) };
+  return { servers: servers.map((ip) => ({ ip, label: label.get(ip)! })), points: rows.map((r) => [r.conv, r.item, r.a, at.get(r.b), r.p, r.t, r.bytes, r.app, r.ok, marks.get(r.conv) ?? -1, names(r.item, r.a)]), alerts: strong.map((x) => ({ id: x.id, title: x.title, severity: x.severity, item: x.item, t: Number(BigInt(x.start) / 1000n) / 1000 })), t0, t1, total: rows[0]?.total ?? 0, letters: c.items.map((i) => i.letter), ms: Math.round(performance.now() - start) };
 }
 
 const parts = new WeakMap<object, Promise<Map<number, number[]>>>();

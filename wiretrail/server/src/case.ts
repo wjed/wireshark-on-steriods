@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { analyze, type Analysis } from "./analysis.ts";
 import { CORES, DATA, engineEnv, rules, tool } from "./config.ts";
 import { CustodyLog } from "./custody.ts";
-import { checkFilter, columnPart, decodePartFully, decodeSettings, discard, filterPart, inParallel, sha256File, sharkd } from "./engine.ts";
+import { byteSearch, checkFilter, columnPart, decodePartFully, decodeSettings, discard, filterPart, inParallel, searchParts, sha256File, sharkd } from "./engine.ts";
 import { Facts, fromId, packetId, quote } from "./facts.ts";
 import { BY_FIELD } from "./fields.ts";
 import { FilterError, plan, type Names } from "./filter.ts";
@@ -39,7 +39,7 @@ export interface Item {
   sourceSha256: string;
   requests: { id: string; pair: string; packets: number; reason: string; role: string; person: string; time: string; status: "open" | "approved" | "refused"; answer: string }[];
   receivedAt: string; stages: Partial<Record<Stage, string>>; holder: Role; holderSince: string;
-  clockOffsetNs: string; unsealed: boolean; opened: { pair: string; reason: string; role: string; time: string }[];
+  clockOffsetNs: string; /** For a clock that ran too fast or too slow: what is added for each unit of time since clockBaseNs. */ clockRate?: number; clockBaseNs?: string; unsealed: boolean; opened: { pair: string; reason: string; role: string; time: string }[];
   split: Omit<SplitResult, "parts" | "indexFile" | "earlyFile"> & { parts: PartInfo[]; /** Packets that were kept but that the decoder did not manage. */ undecoded?: number } | null;
   problems: Problem[]; error: string; timings: Record<string, number>; settings: unknown;
 }
@@ -272,6 +272,9 @@ export class Case extends EventEmitter {
     this.emit("event", { type: "phase", phase: "idle" });
   }
 
+  /** For cases that were analyzed before captures could be compared. */
+  keepAnalysis() { this.put("derived", "analysis", this.analysis); }
+
   async analyzeAll() {
     this.analysis = await analyze(this);
     this.put("derived", "analysis", this.analysis);
@@ -311,7 +314,7 @@ export class Case extends EventEmitter {
       if (r.status !== 0) throw new Error("This is not a capture file that the engine can read.");
       source = target;
     }
-    const job: SplitJob = { source, outDir: dir, parts: CORES * 3, policy: this.policy(item), clockOffsetNs: item.clockOffsetNs };
+    const job: SplitJob = { source, outDir: dir, parts: CORES * 3, policy: this.policy(item), clockOffsetNs: item.clockOffsetNs, clockRate: item.clockRate, clockBaseNs: item.clockBaseNs };
     if (item.size < 3e6) job.parts = 4;
     const split = await splitInWorker(job, (packets, fraction) => { work.packets = packets; work.fraction = fraction; push(); });
     for (const f of ["readable.pcapng", "converted.pcapng"]) discard(path.join(dir, f));
@@ -421,6 +424,29 @@ export class Case extends EventEmitter {
     this.reprocess(item);
   }
 
+  /** Moves the clock of one item in the results. The evidence file keeps its times. */
+  shiftClock(item: Item, addNs: bigint, rate: number, atNs: bigint, title: string, resolution: string, role: Role, details: Record<string, unknown>) {
+    this.idle();
+    // Times are corrected as offset + rate * (time - base). A further correction, given at another time, is brought to the same base.
+    const base = BigInt(item.clockBaseNs ?? atNs), total = BigInt(item.clockOffsetNs) + addNs + BigInt(Math.round(rate * Number(base - atNs)));
+    item.clockOffsetNs = String(total); item.clockRate = (item.clockRate ?? 0) + rate; item.clockBaseNs = String(base);
+    if (title === "") { item.clockOffsetNs = "0"; delete item.clockRate; delete item.clockBaseNs; }
+    item.problems = item.problems.filter((p) => p.id !== "clock");
+    if (title !== "") item.problems.push({ id: "clock", kind: "clock", state: "resolved", title, text: "Two captures recorded the same packets at different times. Their clocks cannot both have been right.", resolution });
+    this.custody.add(role, "Clock lined up with another capture, in the results and not in the evidence", item.letter, { ...details, totalNanoseconds: item.clockOffsetNs });
+    this.saveItem(item);
+    this.queueShift.push(item.id);
+    if (this.queueShift.length === 1) setTimeout(() => { for (const id of this.queueShift.splice(0)) { const i = this.items[id - 1]; i.status = "waiting"; this.saveItem(i); this.enqueue(id); } }, 0);
+  }
+  private queueShift: number[] = [];
+  /** Takes every correction of an item's clock back. */
+  resetClock(letter: string, role: Role) {
+    if (!["intake", "review"].includes(role)) throw new CaseError("Intake or Review can correct a clock.", 403);
+    const item = this.item(letter);
+    if (item.clockOffsetNs === "0" && !item.clockRate) throw new CaseError("The clock of this item was not corrected.");
+    this.shiftClock(item, -BigInt(item.clockOffsetNs), 0, 0n, "", "", role, { takenBack: true });
+  }
+
   decideSealed(letter: string, open: boolean, reason: string, role: Role) {
     this.idle();
     const item = this.item(letter);
@@ -520,7 +546,9 @@ export class Case extends EventEmitter {
   private async runEngineFilter(filter: string, narrow: string, table: string): Promise<string> {
     const parts = await this.facts.rows<{ item: number; part: number; n: number }>(`SELECT item, part, count(*)::INTEGER n FROM packets WHERE ${narrow} GROUP BY 1,2 ORDER BY 3 DESC`);
     const tmp = path.join(this.dir, "derived", `${table}.csv`);
-    const results = await inParallel(parts, CORES, async (p) => {
+    const bytes = byteSearch(filter), fileOf = (p: { item: number; part: number }) => path.join(this.partDir(this.items[p.item - 1]), `part-${String(p.part).padStart(2, "0")}.pcapng`);
+    const found = bytes ? await searchParts(parts.map((p) => ({ key: `${p.item}/${p.part}`, file: fileOf(p), size: fs.statSync(fileOf(p)).size })), bytes, CORES) : null;
+    const results = found ? parts.map((p) => ({ ...p, rows: found.get(`${p.item}/${p.part}`) ?? [], error: "" })) : await inParallel(parts, CORES, async (p) => {
       const file = path.join(this.partDir(this.items[p.item - 1]), `part-${String(p.part).padStart(2, "0")}.pcapng`);
       return { ...p, ...(await filterPart(file, filter)) };
     });

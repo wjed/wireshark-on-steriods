@@ -6,7 +6,7 @@ import path from "node:path";
 import { Case } from "../server/src/case.ts";
 import { DATA, ROOT } from "../server/src/config.ts";
 import { earlyDetail, earlyList } from "../server/src/early.ts";
-import { sharkd, STALL } from "../server/src/engine.ts";
+import { byteSearch, filterPart, searchParts, sharkd, STALL } from "../server/src/engine.ts";
 import { packetDetail, refsFor, writeMixed } from "../server/src/slices.ts";
 import { readCapture } from "../server/src/pcap.ts";
 import { FOLDER, makeHuge, samples } from "../server/src/samples.ts";
@@ -23,6 +23,7 @@ const PROMISES: Record<string, (c: Case) => void> = {
   "06": (c) => assert.ok(has(c, "dns")),
   "07": (c) => { const k = c.analysis!.calls[0]; assert.equal(Math.round(k.seconds), 41); assert.equal(k.streams, 2); assert.ok(k.audio && fs.statSync(path.join(c.dir, "derived", "objects", k.audio)).size > 1e6, c.analysis!.notes.join()); },
   "08": (c) => assert.ok(c.items[0].split!.kept === 3000),
+  "10": (c) => { assert.equal(c.items.length, 4); assert.equal(c.analysis!.merge!.pairs.length, 3); },
   "09": (c) => assert.ok(c.items[0].split!.kept > 300),
 };
 async function open(files: string[], look: (c: Case) => void) {
@@ -41,8 +42,8 @@ async function open(files: string[], look: (c: Case) => void) {
 export async function sampleTests(only = "") {
   const check = (name: string, run: () => unknown) => (name.includes(only) ? checkOne(name, run as () => Promise<void>) : Promise.resolve());
   const list = samples();
-  await check("nine samples are there, each with a description", () => assert.ok(list.length === 9 && list.every((s) => s.title && s.look && s.size > 1000)));
-  for (const s of list) await check(`sample ${s.file}`, () => open([path.join(FOLDER, s.file)], PROMISES[s.file.slice(0, 2)]));
+  await check("ten samples are there, each with a description", () => assert.ok(list.length === 10 && list.every((s) => s.title && s.look && s.size > 1000)));
+  for (const s of list) await check(`sample ${s.file}`, () => open((s.files ?? [s.file]).map((f) => path.join(FOLDER, f)), PROMISES[s.file.slice(0, 2)]));
   await check("samples 02 and 09 together: the same computer in two networks", () => open(["02-check-ins.pcapng", "09-shared-wifi.pcapng"].map((f) => path.join(FOLDER, f)), (c) => { const m = c.analysis!.matches.find((x) => x.a.item !== x.b.item && x.confidence !== "low"); assert.ok(m, "no match"); }));
   await check("while a capture is still being decoded, its packets can be read, and they equal the final ones", async () => {
     const id = `early-${process.pid}`, home = path.join(DATA, "cases", id), file = path.join(FOLDER, "01-office-morning.pcapng");
@@ -68,6 +69,14 @@ export async function sampleTests(only = "") {
       assert.ok(pieces <= 10, `${pieces} of 200 rows know less than the final list`);
       assert.equal(one.num, middle.rows[50].num); assert.ok(one.tree.length > 1 && one.bytes.length > 10);
     } finally { await sharkd.forget(""); c.close(); fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
+  });
+  await check("bytes are found without decoding, and exactly those that Wireshark finds", async () => {
+    let hits = 0;
+    for (const file of ["03-program-download.pcapng", "07-phone-call.pcapng", "05-file-server-login.pcapng"].map((f) => path.join(FOLDER, f))) for (const f of ['frame contains "Kestrel"', "frame contains 4d:5a:90", "frame contains 4d:", 'frame matches "sip/2\\\\.0"', 'frame matches "KESTREL"', 'frame contains "a\\"b"', 'frame contains "227 Entering"']) {
+      const what = byteSearch(f); assert.ok(what, f);
+      const own = (await searchParts([{ key: "x", file, size: 1 }], what, 1)).get("x")!, engine = await filterPart(file, f); assert.equal(engine.error, "", f); assert.deepEqual(own, engine.rows, `${path.basename(file)}: ${f}`); hits += own.length;
+    }
+    assert.ok(hits > 100); for (const f of ['frame matches "a.c"', 'frame contains "a\\n"', "tcp contains 41:", 'frame matches "a|b"']) assert.equal(byteSearch(f), null, f);
   });
   await check("a packet that sends the decoder into a loop is skipped alone, and keeps its bytes", async () => {
     const id = `stuck-${process.pid}`, home = path.join(DATA, "cases", id), file = path.join(ROOT, "..", "test", "captures", "ncp_robust.pcap.gz"), was = { ...STALL };

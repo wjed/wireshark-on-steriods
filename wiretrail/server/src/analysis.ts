@@ -8,6 +8,7 @@ import { detect, type Alert } from "./detect.ts";
 import { discard, inParallel, sharkd } from "./engine.ts";
 import { quote } from "./facts.ts";
 import { matchDevices, type Match } from "./match.ts";
+import { matchCaptures, type Merge } from "./merge.ts";
 import { cut, type PacketRef } from "./slices.ts";
 import { findLinks, type Links } from "./links.ts";
 import { tellStory, type StoryEvent } from "./story.ts";
@@ -21,7 +22,7 @@ export interface FileFact {
 export interface CallFact { id: string; item: string; from: string; to: string; ts: string; seconds: number; answered: boolean; audio: string; streams: number; filter: string; caller: string; callId: string; end: string }
 export interface AccountFact { item: string; service: string; user: string; host: string; client: string; num: number; ts: string; clear: boolean; secretLength: number; filter: string; /** For accounts named in a cookie: the browser that sent it, and when it did so last. */ agent?: string; until?: string }
 export interface Analysis {
-  version: number; at: string; files: FileFact[]; calls: CallFact[]; accounts: AccountFact[]; alerts: Alert[]; matches: Match[]; links: Links; story: StoryEvent[]; notes: string[]; seconds: Record<string, number>;
+  version: number; at: string; files: FileFact[]; calls: CallFact[]; accounts: AccountFact[]; alerts: Alert[]; matches: Match[]; links: Links; /** Missing in cases that were analyzed before captures could be compared. */ merge?: Merge; story: StoryEvent[]; notes: string[]; seconds: Record<string, number>;
 }
 
 export async function prove(c: Case, filter: string): Promise<Proof> {
@@ -64,8 +65,8 @@ async function tables(c: Case) {
     UNION ALL SELECT item, dst, CASE WHEN NOT starts_with(http_host, '[') THEN split_part(http_host, ':', 1) END, 'web request', min(num), count(*)::INTEGER FROM packets WHERE http_host IS NOT NULL GROUP BY 1,2,3
     UNION ALL SELECT item, dst, name, 'TLS handshake', min(num), count(*)::INTEGER FROM (SELECT item, dst, num, unnest(string_split(tls_handshake_extensions_server_name, chr(31))) AS name FROM packets WHERE tls_handshake_extensions_server_name IS NOT NULL) GROUP BY 1,2,3`);
   await run(`DELETE FROM ipnames WHERE name IS NULL OR name = ''`);
-  // A hardware address that speaks for many network addresses is a router, not a device.
-  await run(`CREATE OR REPLACE TABLE macs AS SELECT item, eth_src mac, count(DISTINCT src)::INTEGER addresses, count(DISTINCT src) > 4 AS router, min(ts) t0, max(ts) t1, count(*)::INTEGER packets FROM packets WHERE eth_src IS NOT NULL GROUP BY 1,2`);
+  // A hardware address that speaks for many network addresses is a router, not a device. In a small capture two are enough, if one of them is public.
+  await run(`CREATE OR REPLACE TABLE macs AS SELECT item, eth_src mac, count(DISTINCT src)::INTEGER addresses, (count(DISTINCT src) > 4 OR (count(DISTINCT src) > 1 AND bool_or((src LIKE '%.%' OR src LIKE '%:%:%') AND NOT regexp_matches(src, '^([0-9a-f]{2}:){5}[0-9a-f]{2}$') AND src NOT IN ('0.0.0.0') AND NOT ${isPrivate("src")}))) AS router, min(ts) t0, max(ts) t1, count(*)::INTEGER packets FROM packets WHERE eth_src IS NOT NULL GROUP BY 1,2`);
   await run(`CREATE OR REPLACE TABLE leases AS SELECT item, COALESCE(split_part(dhcp_hw_mac_addr, '\x1f', 1), eth_src) mac, dhcp_option_hostname AS name, min(num) num, count(*)::INTEGER n FROM packets WHERE dhcp_option_hostname IS NOT NULL GROUP BY 1,2,3`);
   await run(`CREATE OR REPLACE TABLE hosts AS WITH s AS (
       SELECT item, src ip, mode(eth_src) mac, count(*)::INTEGER po, sum(len)::BIGINT bo, min(ts) t0, max(ts) t1, max(flag)::INTEGER flag FROM packets WHERE src LIKE '%.%' OR src LIKE '%:%:%' GROUP BY 1,2),
@@ -293,9 +294,10 @@ export async function analyze(c: Case): Promise<Analysis> {
   const calls = await step("calls", () => findCalls(c, notes));
   const files = await step("files", () => recoverFiles(c, notes));
   const links = await step("links", () => findLinks(c));
+  const merge = await step("same packets", () => matchCaptures(c).catch((e) => { notes.push(`The captures could not be compared packet by packet: ${(e as Error).message.split("\n")[0]}`); return undefined; }));
   const matches = await step("match", () => matchDevices(c, accounts, links));
   const found = { files, calls, accounts, matches, links };
   const alerts = await step("detect", () => detect(c, found));
   const story = await step("story", () => tellStory(c, { ...found, alerts }));
-  return { version: 1, at: new Date().toISOString(), files, calls, accounts, alerts, matches, links, story, notes, seconds };
+  return { version: 1, at: new Date().toISOString(), files, calls, accounts, alerts, matches, links, merge, story, notes, seconds };
 }

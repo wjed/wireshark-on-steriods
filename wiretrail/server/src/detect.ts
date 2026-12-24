@@ -21,6 +21,7 @@ export interface Fact { label: string; value: string; filter?: string }
 export interface Alert {
   id: string; detector: string; severity: Severity; rank: number; title: string; sentence: string; limit: string; innocent: string; why: string[];
   item: string; who: string; whoName: string; other: string; otherName: string; start: string; end: string; facts: Fact[]; proof: Proof; data: Record<string, any>;
+  /** Other captures that recorded the very same packets. */ also?: string[];
 }
 export interface Found { files: FileFact[]; calls: CallFact[]; accounts: AccountFact[]; matches: Match[]; links: Links }
 
@@ -47,6 +48,10 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
     out.push({ ...rest, id: crypto.createHash("sha1").update(`${a.detector}|${filter}`).digest("hex").slice(0, 12), whoName: name(item, a.who), otherName: a.other ? name(item, a.other) : "", proof, rank: BASE[a.severity] + Math.min(40, extra ?? 0) });
   };
   const L = LIMITS;
+  // Connections that an earlier item has recorded too. What several recorders saw happened once.
+  const copyOf = new Map<number, Set<number>>();
+  for (const x of await f.rows<{ v: number; w: number }>(`WITH m AS (SELECT p.conv v, q.conv w, count(DISTINCT p.id) k FROM sight s JOIN packets p ON p.id=s.id JOIN packets q ON q.id=s.oid WHERE s.other < s.item GROUP BY 1,2) SELECT m.v, m.w FROM m JOIN convs c ON c.conv=m.v WHERE m.k > .5*c.packets`)) copyOf.set(x.v, (copyOf.get(x.v) ?? new Set()).add(x.w));
+  const copies = { size: copyOf.size, has: (v: number) => copyOf.has(v) };
   const label = (item: number, ip: string) => { const n = name(item, ip); return n === ip ? ip : `${n} (${ip})`; };
 
   // Regular check-ins --------------------------------------------------------------------------
@@ -204,7 +209,9 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
 
   // Program downloads --------------------------------------------------------------------------
   // One alert for each device and server. A server that hands programs to several devices is told once, for all of them.
-  const loads = found.files.filter((v) => v.program).map((x) => ({ x, zone: zone(x.host) || x.from, later: out.find((a) => a.detector === "checkin" && a.severity !== "low" && a.item === x.item && a.who === x.to && BigInt(a.start) > BigInt(x.ts) && BigInt(a.start) - BigInt(x.ts) < BigInt(L.afterDownload) * 1_000_000_000n) }));
+  // If the regular contact was there from the start of the recording, nobody can say that it began after the download.
+  const begins = (a: Alert) => BigInt(a.start) - BigInt(c.item(a.item).split!.first) > BigInt(Math.round(a.data.gap * 1.5e9));
+  const loads = found.files.filter((v) => v.program).map((x) => ({ x, zone: zone(x.host) || x.from, later: out.find((a) => a.detector === "checkin" && a.severity !== "low" && begins(a) && a.item === x.item && a.who === x.to && BigInt(a.start) > BigInt(x.ts) && BigInt(a.start) - BigInt(x.ts) < BigInt(L.afterDownload) * 1_000_000_000n) }));
   const takers = new Map<string, Set<string>>();
   for (const l of loads) takers.set(l.zone, (takers.get(l.zone) ?? new Set()).add(`${l.x.item}/${l.x.to}`));
   for (const l of loads) if (takers.get(l.zone)!.size >= L.updateDevices) l.later = undefined;
@@ -212,7 +219,7 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
   for (const l of loads) { const k = l.later ? `${l.x.id}` : takers.get(l.zone)!.size >= L.updateDevices ? l.zone : `${l.zone}/${l.x.item}/${l.x.to}`; batches.set(k, [...(batches.get(k) ?? []), l]); }
   for (const list of batches.values()) {
     const { x, later, zone: from } = list[0], item = c.names.item(x.item)!, shared = !later && takers.get(from)!.size >= L.updateDevices, names = [...new Set(list.map((l) => l.x.name))], several = names.length > 1;
-    const seen = await f.one<{ n: number }>(`SELECT count(DISTINCT dst)::INTEGER n FROM packets WHERE src=${quote(x.from)}`);
+    const seen = await f.one<{ n: number }>(`SELECT count(DISTINCT dst)::INTEGER n FROM packets WHERE src=${quote(x.from)} AND id NOT IN (SELECT id FROM sight WHERE other < item)`);
     if (seen.n >= L.manyDevices && !shared) continue;
     await add({
       detector: "program", severity: later ? "serious" : shared ? "low" : "notable", extra: later ? 20 : 0, item: x.item, who: shared ? "" : x.to, other: shared ? "" : x.from, start: x.ts, end: list[list.length - 1].x.ts,
@@ -229,7 +236,9 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
 
   // The same file in more than one place ---------------------------------------------------------
   const bySha = new Map<string, FileFact[]>();
-  for (const x of found.files) if (x.size >= L.sameFileBytes) bySha.set(x.sha256, [...(bySha.get(x.sha256) ?? []), x]);
+  // A copy counts only if the earlier recorder could read the same file. If it saw nothing but encrypted data, this is the record of that transfer.
+  const twice = (x: FileFact) => found.files.some((y) => y.sha256 === x.sha256 && copyOf.get(x.conv)?.has(y.conv));
+  for (const x of found.files) if (x.size >= L.sameFileBytes && !twice(x)) bySha.set(x.sha256, [...(bySha.get(x.sha256) ?? []), x]);
   for (const [sha, list] of bySha) {
     if (new Set(list.map((x) => `${x.item}/${x.conv}`)).size < 2) continue;
     const items = [...new Set(list.map((x) => x.item))], x = list[0];
@@ -321,6 +330,14 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
     await add({ detector: "newserver", severity: "low", extra: 5, item: letter, who: r.a, other: r.b, start: r.t0, end: r.t1, title: `${name(r.item, r.b)} appears for the first time`, sentence: `${label(r.item, r.b)} was first contacted at ${clock(r.t0)} UTC, more than a day into this capture, and only by ${label(r.item, r.a)}.`,
       limit: "First contact at least a day after the capture begins, by one machine, with 10 connections or 1 MB.", innocent: "People visit new sites every day.", why: ["New and used by one machine only. Useful next to other findings, weak alone."], facts: [{ label: "Connections", value: count(r.n) }, { label: "Data", value: mb(r.bytes) }],
       filter: `wr.item == "${letter}" && ip.addr == ${r.a} && ip.addr == ${r.b}`, data: {} });
+  }
+  if (copies.size) for (const a of out.filter((x) => c.names.item(x.item)! > 1 && !["samefile", "sameconn", "near"].includes(x.detector)).sort((x, y) => c.names.item(x.item)! - c.names.item(y.item)!)) {
+    const older = out.filter((x) => x.detector === a.detector && c.names.item(x.item)! < c.names.item(a.item)!), first = older.find((x) => x.other === a.other && x.title.split(" ").slice(1).join() === a.title.split(" ").slice(1).join()) ?? older.find((x) => x.other === a.other) ?? (a.other ? undefined : older[0]);
+    if (!first) continue;
+    const { sql } = await c.where(a.proof.filter), convs = await f.numbers(`SELECT DISTINCT conv FROM packets WHERE ${sql}`);
+    if (convs.filter((v) => copies.has(v)).length < convs.length * .8) continue;
+    (first.also ??= []).push(a.item); first.facts.push({ label: `Also recorded in item ${a.item}`, value: a.who ? (a.whoName === a.who ? a.who : `${a.whoName} (${a.who})`) : a.title, filter: a.proof.filter });
+    out.splice(out.indexOf(a), 1);
   }
   return out.sort((a, b) => b.rank - a.rank || (BigInt(a.start) < BigInt(b.start) ? -1 : 1));
 }
