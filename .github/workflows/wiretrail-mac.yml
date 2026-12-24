@@ -4,18 +4,63 @@ on:
     branches: [mac-build]
 permissions:
   contents: read
+concurrency:
+  group: mac
+  cancel-in-progress: true
 jobs:
-  look:
-    runs-on: macos-15
-    timeout-minutes: 15
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, arch: apple-silicon }
+          - { os: macos-15-intel, arch: intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
-      - run: |
-          sw_vers; uname -m; node --version; python3 --version; sysctl -n hw.ncpu hw.memsize
+      - uses: actions/checkout@v4
+        with: { ref: wiretrail, sparse-checkout: "wiretrail\nCOPYING", sparse-checkout-cone-mode: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Wireshark's own Mac program
+        run: |
+          sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize
           curl -fsSLo w.dmg "https://2.na.dl.wireshark.org/osx/all-versions/Wireshark%204.6.0.dmg"
           shasum -a 256 w.dmg
           hdiutil attach -nobrowse -quiet -mountpoint /tmp/w w.dmg
-          ls /tmp/w; A=/tmp/w/Wireshark.app/Contents
-          ls -la $A/MacOS; du -sh $A/*; ls $A/Frameworks | head -80; ls $A/Resources $A/Resources/share/wireshark | head -80; ls -R $A/PlugIns | head -40
-          lipo -info $A/MacOS/tshark; otool -L $A/MacOS/tshark; otool -l $A/MacOS/tshark | grep -A2 LC_RPATH
-          $A/MacOS/tshark --version | head -3
-          ls /Applications | head -40; which zeek openssl swiftc || true
+          ls /tmp/w; ls /tmp/w/Wireshark.app/Contents /tmp/w/Wireshark.app/Contents/MacOS; lipo -info /tmp/w/Wireshark.app/Contents/MacOS/tshark
+      - name: Build
+        working-directory: wiretrail
+        run: |
+          npm ci
+          node tools/build.mjs
+          node tools/package-mac.mjs "$RUNNER_TEMP/out" /tmp/w/Wireshark.app
+          du -sh "$RUNNER_TEMP/out/Wiretrail.app"/Contents/Resources/app/*
+      - name: Tests with the engine inside the program
+        working-directory: wiretrail
+        env: { WIRETRAIL_CORES: 3 }
+        run: |
+          hdiutil detach /tmp/w -quiet || true
+          export WIRETRAIL_ENGINE="$RUNNER_TEMP/out/Wiretrail.app/Contents/Resources/app/engine/MacOS"
+          "$WIRETRAIL_ENGINE/tshark" --version | head -2
+          python3 -m pip install --quiet --break-system-packages numpy pillow
+          bad=0
+          for t in unit samples merge heist; do WIRETRAIL_DATA="$RUNNER_TEMP/data-$t" node --no-warnings dist/tests.mjs $t > $t.txt 2>&1 || bad=1; grep -A6 FAIL $t.txt || true; echo "$t: $(tail -n 1 $t.txt)"; done
+          exit $bad
+      - name: Use it as a person would
+        if: always()
+        run: |
+          mkdir -p shots data down
+          printf '3\t01-first-start\tdocument.title\n45\t02-tour\t[...document.querySelectorAll("button")].find(x=>x.textContent==="Take the tour").click()\n1.5\t03-packets\tdocument.querySelector(".driver-popover-title")?.textContent+" "+location.hash\n1\t04-list\tdocument.querySelector(".driver-popover-close-btn")?.click(); document.querySelectorAll(".prow")[5].querySelectorAll("span")[4].dispatchEvent(new MouseEvent("mousedown",{bubbles:true})); document.querySelectorAll(".prow").length\n3\t05-story\tlocation.hash=location.hash.replace(/explore.*/,"story")\n1\t06-night\t[...document.querySelectorAll(".event")].find(x=>/go silent/.test(x.innerText)).scrollIntoView(); document.querySelectorAll(".event").length\n5\t07-space\tlocation.hash=location.hash.replace(/story.*/,"space")\n3\t08-graph\tlocation.hash=location.hash.replace(/space.*/,"graph")\n2\t09-midnight\tlocalStorage.theme="midnight"; location.reload()\n' > shots/steps.txt
+          sed -i '' '$d' shots/steps.txt
+          WIRETRAIL_SNAPSHOT="$PWD/shots/steps.txt" WIRETRAIL_DATA="$PWD/data" WIRETRAIL_DOWNLOADS="$PWD/down" perl -e 'alarm 240; exec @ARGV' "$RUNNER_TEMP/out/Wiretrail.app/Contents/MacOS/Wiretrail" || true
+          cat data/service.log | tail -20; pgrep -fl "server.mjs" && echo "STILL RUNNING" || echo "nothing left running"
+          printf '<h1>Page one</h1><p style="page-break-after:always">Text</p><h1>Page two</h1>' > t.html
+          perl -e 'alarm 60; exec @ARGV' "$RUNNER_TEMP/out/Wiretrail.app/Contents/MacOS/Wiretrail" --pdf "$PWD/t.html" "$PWD/shots/t.pdf"; ls -la shots
+          screencapture -x shots/screen.png || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "wiretrail-${{ matrix.arch }}", path: "${{ runner.temp }}/out/*.zip" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "shots-${{ matrix.arch }}", path: shots }
