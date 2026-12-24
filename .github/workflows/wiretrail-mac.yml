@@ -1,0 +1,21 @@
+name: Wiretrail for Mac
+on:
+  push:
+    branches: [mac-build]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - run: |
+          sw_vers; uname -m; node --version; python3 --version; sysctl -n hw.ncpu hw.memsize
+          curl -fsSLo w.dmg "https://2.na.dl.wireshark.org/osx/all-versions/Wireshark%204.6.0.dmg"
+          shasum -a 256 w.dmg
+          hdiutil attach -nobrowse -quiet -mountpoint /tmp/w w.dmg
+          ls /tmp/w; A=/tmp/w/Wireshark.app/Contents
+          ls -la $A/MacOS; du -sh $A/*; ls $A/Frameworks | head -80; ls $A/Resources $A/Resources/share/wireshark | head -80; ls -R $A/PlugIns | head -40
+          lipo -info $A/MacOS/tshark; otool -L $A/MacOS/tshark; otool -l $A/MacOS/tshark | grep -A2 LC_RPATH
+          $A/MacOS/tshark --version | head -3
+          ls /Applications | head -40; which zeek openssl swiftc || true
