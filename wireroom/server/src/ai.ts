@@ -97,7 +97,7 @@ async function chat(messages: Message[], schema: object, tokens = 3000): Promise
 const GUIDE = `You turn a question about network captures into ONE Wireshark display filter. You never answer the question yourself.
 Rules:
 - Reply with JSON: {"filter": "...", "reading": "..."}. "reading" says in one short plain sentence what the filter selects.
-- Use only these fields: ${FIELDS.filter((f) => !f.field.startsWith("_ws") && f.type !== "flag").map((f) => f.field).join(", ")}, ip.addr, tcp.port, udp.port, eth.addr, frame.len, frame.time.
+- Use only these fields: ${FIELDS.filter((f) => !f.field.startsWith("_ws") && !["flag", "big", "real"].includes(f.type) && !/coloring|ttl|window|flight|vlan/.test(f.field)).map((f) => f.field).join(", ")}, ip.addr, tcp.port, udp.port, eth.addr, frame.len, frame.time.
 - Protocol names work alone: dns, http, tls, ftp, smtp, sip, rtp, arp, dhcp, icmp.
 - Operators: == != > < >= <= contains matches && || ! and sets like tcp.port in {80, 443}. Text goes in double quotes. Addresses do not.
 - Times are UTC and written like frame.time >= "2026-01-31 18:00:00" && frame.time < "2026-02-01 06:00:00". Use the calendar below for weekdays. A night runs from 18:00 to 06:00 the next day, unless the question says otherwise. If a weekday is in the calendar more than once, take the one with an event from the list of events, and name the date in "reading".

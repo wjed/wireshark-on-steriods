@@ -18,7 +18,7 @@ export async function unitTests() {
   console.log("\nsmall parts");
   await check("filters survive being written back", () => { for (const f of ["a.b == 1 && !(c || d.e contains \"x y\")", "tcp.port in {1, 2..5}", "http.host == \"q\\\"uote\""]) assert.deepEqual(parse(show(parse(f))), parse(f)); });
   await check("&& binds tighter than ||", () => assert.equal(show(parse("a || b && c")), "(a || (b && c))"));
-  await check("what the database cannot answer exactly goes to the engine", () => { assert.equal(plan("ip.ttl == 3", names).engine, "ip.ttl == 3"); assert.equal(plan("dns && ip.ttl == 3", names).engine, "ip.ttl == 3"); assert.notEqual(plan("dns || ip.ttl == 3", names).engine, ""); assert.equal(plan("dns", names).engine, ""); });
+  await check("what the database cannot answer exactly goes to the engine", () => { assert.equal(plan("ip.id == 3", names).engine, "ip.id == 3"); assert.equal(plan("dns && ip.id == 3", names).engine, "ip.id == 3"); assert.notEqual(plan("dns || ip.id == 3", names).engine, ""); assert.equal(plan("dns", names).engine, ""); });
   await check("quotes in a filter cannot leave their string", () => assert.match(plan("dns.qry.name == \"a'b\"", names).sql, /'a''b'/));
   await check("spreadsheet formulas are defused", () => { assert.equal(csvCell("=1+1"), "\"'=1+1\""); assert.equal(csvCell("@SUM(A1)"), "\"'@SUM(A1)\""); assert.equal(csvCell("-5"), "-5"); assert.equal(csvCell("a,b"), '"a,b"'); });
   await check("random names measure as random, words do not", () => { assert.ok(entropy(["k3j9x2m7q5w8z4v6", "p1t0r9y7u3n6b2c8"]) > 3.9); assert.ok(entropy(["aaaaaaaa", "aaaabbbb"]) < 1); });

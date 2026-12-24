@@ -4,8 +4,8 @@
 export interface FieldSpec {
   column: string;
   field: string;
-  /** ip and mac: addresses. num: whole number. time: seconds with fraction. */
-  type: "text" | "num" | "ip" | "mac" | "flag";
+  /** ip and mac: addresses. num: whole number. big: a whole number beyond 2 billion. real: with a fraction. */
+  type: "text" | "num" | "big" | "real" | "ip" | "mac" | "flag";
 }
 const f = (field: string, type: FieldSpec["type"] = "text", column = field.replace(/^_ws\.col\./, "col_").replace(/[.-]/g, "_").toLowerCase()): FieldSpec => ({ column, field, type });
 
@@ -33,6 +33,9 @@ export const FIELDS: FieldSpec[] = [
   // middle of a longer message, so protocols that run over TCP are asked for by name.
   ...["tls", "http", "dns", "smtp", "imf", "ftp", "ftp-data", "sip", "sdp", "ssh", "smb2", "kerberos", "pop", "imap", "telnet", "urlencoded-form"].map((p) => f(p, "flag", `has_${p.replace("-", "_")}`)),
   f("ntp.xmt"), f("nbns.name"), f("kerberos.CNameString"), f("telnet.data"), f("smb2.filename"),
+  // What Wireshark's own window shows: which coloring rule applied, expert notes, and the course of a TCP stream.
+  f("frame.coloring_rule.name", "text", "color_rule"), f("_ws.expert.message", "text", "expert"), f("_ws.expert.severity", "text", "expert_level"), f("_ws.expert.group", "text", "expert_group"),
+  f("tcp.seq", "big"), f("tcp.ack", "big"), f("tcp.window_size", "num"), f("tcp.analysis.ack_rtt", "real"), f("tcp.analysis.bytes_in_flight", "num"), f("ip.ttl", "num"), f("vlan.id", "num"),
 ];
 
 /** Joins several values of one field in one packet. It cannot appear in decoded text. */

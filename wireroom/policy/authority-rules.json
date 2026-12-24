@@ -1,6 +1,7 @@
 {
   "note": "DEMONSTRATION RULES. These show how rules can be enforced. They are not legal advice and have not been reviewed by a lawyer.",
   "rules": {
+    "sample":       { "label": "Sample or own traffic",        "mayReadContent": true,  "maxDays": null, "onlyCoveredDevices": false, "basis": "Test captures, training files, and traffic of your own" },
     "consent":      { "label": "Consent",                      "mayReadContent": true,  "maxDays": null, "onlyCoveredDevices": false, "basis": "" },
     "warrant":      { "label": "Search warrant",               "mayReadContent": true,  "maxDays": null, "onlyCoveredDevices": false, "basis": "" },
     "wiretap":      { "label": "Wiretap order",                "mayReadContent": true,  "maxDays": 30,   "onlyCoveredDevices": true,  "basis": "18 U.S.C. 2518(5): at most 30 days at a time, and collection must be minimized" },

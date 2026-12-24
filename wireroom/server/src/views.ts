@@ -4,40 +4,89 @@
 import { isPrivate, hostNames } from "./analysis.ts";
 import type { Case } from "./case.ts";
 import { quote } from "./facts.ts";
+import { SEP } from "./fields.ts";
 import { notCaptured } from "./slices.ts";
 
-const LIST = `id, item, num, (ts/1000000.0)::DOUBLE t, src, dst, col_protocol proto, len, col_info info, conv, flag::INTEGER flag, decoded, tcp_flags tf, http_response_code code`;
+const LIST = `id, item, num, (ts/1000000.0)::DOUBLE t, src, dst, col_protocol proto, len, col_info info, conv, flag::INTEGER flag, decoded, tcp_flags tf, http_response_code code, color_rule rule, COALESCE(tcp_stream, udp_stream) st, expert_level lv`;
 
-export async function packetList(c: Case, filter: string, offset: number, limit: number, only?: "engine") {
+/** How a list is sorted. Every order ends with time and packet number, so it is always complete. */
+export interface Sort { by: string; down: boolean }
+const V4 = (c: string) => `CASE WHEN regexp_matches(${c}, '^\\d+\\.\\d+\\.\\d+\\.\\d+$') THEN lpad(split_part(${c},'.',1),3,'0') || lpad(split_part(${c},'.',2),3,'0') || lpad(split_part(${c},'.',3),3,'0') || lpad(split_part(${c},'.',4),3,'0') ELSE COALESCE(${c}, '') END`;
+async function sortKey(c: Case, by: string): Promise<string> {
+  const own: Record<string, string> = { time: "ts", no: "id", item: "item", src: V4("src"), dst: V4("dst"), proto: "COALESCE(col_protocol, '')", len: "len", info: "COALESCE(col_info, '')" };
+  if (own[by]) return own[by];
+  const x = await c.column(by);
+  return x.num ? `COALESCE(TRY_CAST(${x.sql} AS DOUBLE), -1)` : `COALESCE(${x.sql}, '')`;
+}
+const orderBy = (key: string, down: boolean) => (key === "ts" ? `ts ${down ? "DESC, id DESC" : ", id"}` : `${key}${down ? " DESC" : ""}, ts, id`);
+
+export async function packetList(c: Case, filter: string, offset: number, limit: number, only?: "engine", sort: Sort = { by: "time", down: false }, cols: string[] = []) {
   const start = performance.now();
-  const w = await c.where(filter, only);
-  const [total, rows] = await Promise.all([
-    c.facts.one<{ n: number; packets: number; t0: number | null; t1: number | null; bytes: number | null }>(`SELECT count(*)::INTEGER n, (min(ts)/1000000.0)::DOUBLE t0, (max(ts)/1000000.0)::DOUBLE t1, sum(len)::BIGINT bytes FROM packets WHERE ${w.sql}`),
-    page(c, w.sql, offset, limit),
+  const w = await c.where(filter, only), key = await sortKey(c, sort.by);
+  const extra = await Promise.all(cols.slice(0, 12).map((x) => c.column(x)));
+  const [total, ids] = await Promise.all([
+    c.facts.one<{ n: number; t0: number | null; t1: number | null; bytes: number | null }>(`SELECT count(*)::INTEGER n, (min(ts)/1000000.0)::DOUBLE t0, (max(ts)/1000000.0)::DOUBLE t1, sum(len)::BIGINT bytes FROM packets WHERE ${w.sql}`),
+    // The wanted rows are found on narrow columns first. The wide ones are read for those rows only.
+    c.facts.numbers(`SELECT id FROM packets WHERE ${w.sql} ORDER BY ${orderBy(key, sort.down)} LIMIT ${limit + (offset ? 1 : 0)} OFFSET ${Math.max(0, offset - 1)}`),
   ]);
+  const found = ids.length ? await c.facts.rows(`SELECT ${LIST}${extra.map((x, i) => `, ${x.sql} x${i}`).join("")} FROM packets WHERE id IN (${ids.join(",")})`) : [];
+  const at = new Map(found.map((r) => [r.id, r])), rows = ids.map((i) => at.get(i)!);
+  const before = offset ? rows.shift()?.t ?? null : null;          // the row above this page, for "since the previous displayed packet"
+  const prev = new Map(rows.length ? (await c.facts.rows<{ id: number; t: number }>(`SELECT id, (ts/1000000.0)::DOUBLE t FROM packets WHERE id IN (${rows.map((r) => r.id - 1).join(",")})`)).map((r) => [r.id, r.t]) : []);
   const names = await hostNames(c);
-  for (const r of rows) { r.sn = names(r.item, r.src); r.dn = names(r.item, r.dst); if (r.flag && r.info) r.info = notCaptured(r.info); r.item = c.letterOf(r.item); delete r.id; }
-  return { filter, total: total.n, bytes: total.bytes ?? 0, t0: total.t0, t1: total.t1, offset, rows, by: w.by, ms: +(performance.now() - start).toFixed(1) };
+  for (const r of rows) {
+    r.sn = names(r.item, r.src); r.dn = names(r.item, r.dst); r.pt = prev.get(r.id - 1) ?? null;
+    if (r.flag && r.info) r.info = notCaptured(r.info);
+    r.item = c.letterOf(r.item);
+    if (extra.length) { r.x = extra.map((_, i) => (r[`x${i}`] === null ? "" : String(r[`x${i}`]).replaceAll(SEP, ", "))); for (let i = 0; i < extra.length; i++) delete r[`x${i}`]; }
+    delete r.id;
+  }
+  return { filter, total: total.n, bytes: total.bytes ?? 0, t0: total.t0, t1: total.t1, offset, before, rows, by: w.by, ms: +(performance.now() - start).toFixed(1) };
 }
 
-/** Finds the wanted rows on narrow columns first, then reads the wide ones for those rows only. */
-async function page(c: Case, sql: string, offset: number, limit: number): Promise<any[]> {
-  const ids = await c.facts.numbers(`SELECT id FROM packets WHERE ${sql} ORDER BY ts, id LIMIT ${limit} OFFSET ${offset}`);
-  if (!ids.length) return [];
-  return c.facts.rows(`SELECT ${LIST} FROM packets WHERE id IN (${ids.join(",")}) ORDER BY ts, id`);
+/** The coloring rule of evenly spaced rows, for the colors in the scroll bar. */
+export async function minimap(c: Case, filter: string, sort: Sort) {
+  const { sql } = await c.where(filter), key = await sortKey(c, sort.by), { n } = await c.facts.one<{ n: number }>(`SELECT count(*)::INTEGER n FROM packets WHERE ${sql}`), step = Math.max(1, Math.floor(n / 600));
+  return { n, step, rules: (await c.facts.rows<{ r: string | null }>(`SELECT r FROM (SELECT color_rule r, row_number() OVER (ORDER BY ${orderBy(key, sort.down)}) - 1 k FROM packets WHERE ${sql}) WHERE k % ${step} = 0 ORDER BY k`)).map((x) => x.r) };
 }
+
+/** Rows that stand before (or after) one packet in the sorted list. */
+const beside = (key: string, down: boolean, after: boolean) => {
+  const [lt, gt] = after ? [">", "<"] : ["<", ">"];
+  if (key === "ts") return `(ts ${down ? gt : lt} p.pts OR (ts = p.pts AND id ${down ? gt : lt} p.pid))`;
+  return `(${key} ${down ? gt : lt} p.pk OR (${key} = p.pk AND (ts ${lt} p.pts OR (ts = p.pts AND id ${lt} p.pid))))`;
+};
 
 /** Where in a filtered list one packet stands. */
-export async function positionOf(c: Case, filter: string, letter: string, num: number) {
-  const { sql } = await c.where(filter);
-  const item = c.item(letter);
-  const p = await c.facts.one<{ ts: string; id: string }>(`SELECT ts::VARCHAR ts, id::VARCHAR id FROM packets WHERE id=${item.id}::BIGINT*4294967296+${num}`);
+export async function positionOf(c: Case, filter: string, letter: string, num: number, sort: Sort = { by: "time", down: false }) {
+  const { sql } = await c.where(filter), item = c.item(letter), key = await sortKey(c, sort.by);
+  const p = await c.facts.one<{ id: string }>(`SELECT id::VARCHAR id FROM packets WHERE id=${item.id}::BIGINT*4294967296+${num}`);
   if (!p) {
     const gone = item.split && num > 0 && num <= item.split.packets;
     return { index: -1, reason: gone ? `Packet ${num} of item ${letter} is sealed: it lies outside the authorized dates. It was counted and never decoded.` : `Item ${letter} has no packet ${num}.` };
   }
-  const r = await c.facts.one<{ n: number; there: boolean }>(`SELECT count(*) FILTER (ts < ${p.ts} OR (ts=${p.ts} AND id < ${p.id}))::INTEGER n, bool_or(id=${p.id}) there FROM packets WHERE ${sql}`);
+  const r = await c.facts.one<{ n: number; there: boolean }>(`WITH p AS (SELECT ${key} pk, ts pts, id pid FROM packets WHERE id=${p.id}) SELECT count(*) FILTER (${beside(key, sort.down, false)})::INTEGER n, bool_or(id=p.pid) there FROM packets, p WHERE ${sql}`);
   return { index: r.there ? r.n : -1, reason: r.there ? "" : `Packet ${num} of item ${letter} does not match this filter.` };
+}
+
+/** Find Packet: the next or previous row of the list that matches, going around at the end. */
+export async function findPacket(c: Case, filter: string, how: string, value: string, from: string, back: boolean, sort: Sort) {
+  const base = await c.where(filter), key = await sortKey(c, sort.by), v = value.trim();
+  if (!v) return { index: -1, reason: "Nothing to look for." };
+  let match: string;
+  if (how === "text") match = `contains(lower(COALESCE(col_info,'') || ' ' || COALESCE(col_protocol,'') || ' ' || COALESCE(src,'') || ' ' || COALESCE(dst,'')), ${quote(v.toLowerCase())})`;
+  else if (how === "hex") {
+    const h = v.replace(/[\s:]/g, "");
+    if (!/^([0-9a-f]{2})+$/i.test(h)) return { index: -1, reason: "Write whole bytes, for example 47 45 54." };
+    match = (await c.where(`frame contains ${h.match(/../g)!.join(":")}${h.length === 2 ? ":" : ""}`)).sql;
+  } else match = (await c.where(how === "bytes" ? `frame matches ${text(v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))}` : v)).sql;
+  const m = /^([A-Z]\d*)-(\d+)$/.exec(from), here = m ? c.item(m[1]).id * 4294967296 + Number(m[2]) : -1;
+  const pick = async (cond: string) => (await c.facts.numbers(`${here >= 0 ? `WITH p AS (SELECT ${key} pk, ts pts, id pid FROM packets WHERE id=${here}) ` : ""}SELECT id FROM packets${here >= 0 ? ", p" : ""} WHERE ${base.sql} AND ${match} ${cond} ORDER BY ${key === "ts" || !back ? orderBy(key, sort.down !== back) : `${key}${sort.down ? "" : " DESC"}, ts DESC, id DESC`} LIMIT 1`))[0];
+  let hit = here >= 0 ? await pick(`AND ${beside(key, sort.down, !back)}`) : undefined, around = false;
+  if (hit === undefined) { hit = await pick(""); around = here >= 0 && hit !== undefined; }
+  if (hit === undefined) return { index: -1, reason: "No packet in this list matches." };
+  const { item, num } = c.describeId(hit), pos = await positionOf(c, filter, item, num, sort);
+  return { ...pos, item, num, around };
 }
 
 export const conj = (...parts: string[]) => parts.filter((p) => p.trim()).map((p) => (/\|\|/.test(p) ? `(${p})` : p)).join(" && ");
@@ -251,11 +300,13 @@ export function csvCell(v: unknown): string {
   return /[",\r\n]/.test(s) || s.startsWith("'") ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-export async function exportRows(c: Case, filter: string, format: "csv" | "splunk", limit = 500_000): Promise<string> {
+export async function exportRows(c: Case, filter: string, format: "csv" | "splunk" | "json" | "txt", limit = 500_000): Promise<string> {
   const { sql } = await c.where(filter);
   const rows = await c.facts.rows(`SELECT item, num, ts::VARCHAR ts, src, dst, sport, dport, col_protocol protocol, len, dns_qry_name, http_host, http_request_method, http_request_uri, tls_handshake_extensions_server_name AS sni, tls_handshake_ja4 AS ja4, col_info info FROM packets WHERE ${sql} ORDER BY packets.ts, id LIMIT ${limit}`);
   const time = (ns: string) => new Date(Number(BigInt(ns) / 1_000_000n)).toISOString();
   if (format === "splunk") return rows.map((r) => { const { ts, item, ...rest } = r; const event = Object.fromEntries(Object.entries({ item: c.letterOf(item), ...rest }).filter(([, v]) => v !== null)); return JSON.stringify({ time: Number(BigInt(ts) / 1000n) / 1e6, source: `wireroom:${c.info.id}`, sourcetype: "wireroom:packet", event }); }).join("\n") + "\n";
+  if (format === "json") return rows.map((r) => { const { item, num, ts, ...rest } = r; return JSON.stringify({ item: c.letterOf(item), packet: num, time: time(ts), ...Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== null)) }); }).join("\n") + "\n";
+  if (format === "txt") { const w = (v: unknown, n: number) => String(v ?? "").padEnd(n); return [w("Item", 5) + w("No.", 10) + w("Time (UTC)", 26) + w("Source", 24) + w("Destination", 24) + w("Protocol", 10) + w("Length", 8) + "Info", ...rows.map((r) => w(c.letterOf(r.item), 5) + w(r.num, 10) + w(time(r.ts).replace("T", " "), 26) + w(r.src, 24) + w(r.dst, 24) + w(r.protocol, 10) + w(r.len, 8) + (r.info ?? ""))].join("\r\n") + "\r\n"; }
   const head = ["item", "packet", "time_utc", ...Object.keys(rows[0] ?? {}).filter((k) => !["item", "num", "ts"].includes(k))];
   return "\ufeff" + [head.join(","), ...rows.map((r) => { const { item, num, ts, ...rest } = r; return [c.letterOf(item), num, time(ts), ...Object.values(rest)].map(csvCell).join(","); })].join("\r\n") + "\r\n";
 }

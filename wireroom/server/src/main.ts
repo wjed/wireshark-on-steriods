@@ -9,11 +9,12 @@ import { prove } from "./analysis.ts";
 import { Case, CaseError, ROLES, STAGES, type CaseInfo, type Role } from "./case.ts";
 import { brand, CORES, DATA, ENGINE, PORT, ROOT, rules, tool } from "./config.ts";
 import { DETECTORS } from "./detect.ts";
-import { checkFilter, engineVersion, sharkd, SharkdError, stopEngines } from "./engine.ts";
+import { checkFilter, completeField, engineVersion, sharkd, SharkdError, stopEngines } from "./engine.ts";
 import { FilterError } from "./filter.ts";
 import { buildReport, checkAgain, type Pin, type Report } from "./report.ts";
 import { followStream, packetDetail, refsFor, writeMixed } from "./slices.ts";
-import { entities, entityPage, exportRows, graph, overview, packetList, positionOf } from "./views.ts";
+import { coloringRules, statistics } from "./stats.ts";
+import { entities, entityPage, exportRows, findPacket, graph, minimap, overview, packetList, positionOf } from "./views.ts";
 import * as ai from "./ai.ts";
 
 const TOKEN = crypto.randomBytes(24).toString("hex");
@@ -60,7 +61,7 @@ const file = (x: Ctx, data: Buffer | string, type: string, name = "") => {
 };
 
 on("GET", "/boot", async () => ({
-  brand, rules, roles: ROLES, stages: STAGES, detectors: DETECTORS, cores: CORES, engine: { version: engineVersion(), wireshark: fs.existsSync(tool("Wireshark")) }, deliveries: deliveries().map(({ folder: _, ...d }) => d),
+  brand, rules, colors: coloringRules(), roles: ROLES, stages: STAGES, detectors: DETECTORS, cores: CORES, engine: { version: engineVersion(), wireshark: fs.existsSync(tool("Wireshark")) }, deliveries: deliveries().map(({ folder: _, ...d }) => d),
   version: JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version, measured: readJson(path.join(ROOT, "docs", "measured.json")), emblem: fs.readFileSync(path.join(ROOT, "brand", brand.emblem), "utf8"),
 }));
 const readJson = (f: string) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
@@ -83,12 +84,12 @@ on("POST", "/cases", async (x) => {
     return c.info;
   }
   if (str(b.name).trim().length < 3) throw new CaseError("Give the case a name.");
-  return (await newCase({ name: str(b.name, 100), summary: str(b.summary, 500), question: str(b.question, 300) }, str(b.name))).info;
+  return (await newCase({ name: str(b.name, 100), summary: str(b.summary, 500), question: str(b.question, 300), ...(b.quick === true ? { quick: true } : {}) }, str(b.name))).info;
 });
 on("DELETE", "/cases/:id", async (x) => {
-  need(x.role, ["intake"], "delete a practice run");
+  need(x.role, ["intake"], "delete a practice run or a directly opened capture");
   const c = await openCase(x.p[0]);
-  if (!c.info.deliveryFolder || c.info.demo) throw new CaseError("Only practice runs of the demonstration can be deleted here.");
+  if (!c.info.quick && (!c.info.deliveryFolder || c.info.demo)) throw new CaseError("Only practice runs and directly opened captures can be deleted here.");
   if (c.phase !== "idle") throw new CaseError("This case is being processed.", 409);
   await sharkd.forget(c.dir);
   c.close();
@@ -143,10 +144,16 @@ on("GET", "/cases/:id/custody", async (x) => { const c = await openCase(x.p[0]);
 on("POST", "/cases/:id/verify", async (x) => (await openCase(x.p[0])).verifyEvidence(x.role, undefined));
 on("POST", "/cases/:id/check-again", async (x) => checkAgain(await openCase(x.p[0]), x.role));
 
+const OWN_FIELDS = [["wr.item", "WIREROOM: evidence item"], ["wr.conv", "WIREROOM: conversation number"], ["wr.addr", "WIREROOM: any address of the packet"], ["wr.src", "WIREROOM: source address"], ["wr.dst", "WIREROOM: destination address"], ["wr.proto", "WIREROOM: text of the Protocol column"], ["wr.app", "WIREROOM: protocol of the whole conversation"], ["wr.expert", "WIREROOM: one expert message, word for word"], ["frame.coloring_rule.name", "Coloring rule"]].map(([f, n]) => ({ f, n, t: 0 }));
+const sortOf = (x: Ctx) => ({ by: q(x, "sort") || "time", down: q(x, "down") === "1" });
 const q = (x: Ctx, name: string) => x.url.searchParams.get(name) ?? "";
 const int = (x: Ctx, name: string, fallback: number, max: number) => { const n = parseInt(q(x, name), 10); return Number.isFinite(n) ? Math.max(0, Math.min(max, n)) : fallback; };
-on("GET", "/cases/:id/packets", async (x) => packetList(await openCase(x.p[0]), q(x, "filter"), int(x, "offset", 0, 1e9), int(x, "limit", 200, 1000), q(x, "by") === "engine" ? "engine" : undefined));
-on("GET", "/cases/:id/position", async (x) => positionOf(await openCase(x.p[0]), q(x, "filter"), q(x, "item"), int(x, "num", 0, 1e10)));
+on("GET", "/cases/:id/packets", async (x) => packetList(await openCase(x.p[0]), q(x, "filter"), int(x, "offset", 0, 1e9), int(x, "limit", 200, 1000), q(x, "by") === "engine" ? "engine" : undefined, sortOf(x), q(x, "cols").split(",").filter(Boolean)));
+on("GET", "/cases/:id/position", async (x) => positionOf(await openCase(x.p[0]), q(x, "filter"), q(x, "item"), int(x, "num", 0, 1e10), sortOf(x)));
+on("GET", "/cases/:id/minimap", async (x) => minimap(await openCase(x.p[0]), q(x, "filter"), sortOf(x)));
+on("GET", "/cases/:id/find", async (x) => findPacket(await openCase(x.p[0]), q(x, "filter"), q(x, "how"), q(x, "value").slice(0, 2000), q(x, "from"), q(x, "back") === "1", sortOf(x)));
+on("GET", "/cases/:id/stats/:what", async (x) => statistics(await openCase(x.p[0]), x.p[1], q(x, "filter"), Object.fromEntries(x.url.searchParams)));
+on("GET", "/complete", async (x) => { const s = q(x, "start").toLowerCase(); return [...OWN_FIELDS.filter((f) => f.f.startsWith(s)), ...(await completeField(q(x, "start")))]; });
 on("GET", "/cases/:id/packet/:item/:num", async (x) => packetDetail(await openCase(x.p[0]), x.p[1], Number(x.p[2]) | 0, q(x, "whole") === "1"));
 on("GET", "/cases/:id/follow/:item/:num/:kind", async (x) => { if (!/^[A-Z0-9]{2,12}$/i.test(x.p[3])) throw new CaseError("There is no such stream."); return followStream(await openCase(x.p[0]), x.p[1], Number(x.p[2]) | 0, x.p[3]); });
 on("GET", "/cases/:id/check", async (x) => { const c = await openCase(x.p[0]), f = q(x, "filter"); const { plan } = await import("./filter.ts"); const p = plan(f, c.names); const problem = p.engine ? await checkFilter(p.engine) : ""; return { ok: !problem, problem, by: p.engine ? (p.sql === "true" ? "engine" : "both") : "database" }; });
@@ -165,10 +172,11 @@ on("GET", "/cases/:id/object/:sha", async (x) => {
 on("POST", "/cases/:id/export", async (x) => {
   need(x.role, ["analysis", "review"], "export packets");
   const c = await openCase(x.p[0]), b = await x.body(), filter = str(b.filter, 20000);
-  if (b.format === "csv" || b.format === "splunk") {
+  const FORMATS: Record<string, [string, string, string]> = { csv: ["CSV", "text/csv", "csv"], splunk: ["Splunk events", "application/x-ndjson", "json"], json: ["JSON lines", "application/x-ndjson", "ndjson"], txt: ["plain text", "text/plain; charset=utf-8", "txt"] };
+  if (FORMATS[b.format]) {
     const text = await exportRows(c, filter, b.format);
-    c.custody.add(x.role, `Rows exported as ${b.format === "csv" ? "CSV" : "Splunk events"}`, "", { filter });
-    return file(x, text, b.format === "csv" ? "text/csv" : "application/x-ndjson", `${c.info.id}.${b.format === "csv" ? "csv" : "json"}`);
+    c.custody.add(x.role, `Rows exported as ${FORMATS[b.format][0]}`, "", { filter });
+    return file(x, text, FORMATS[b.format][1], `${c.info.id}.${FORMATS[b.format][2]}`);
   }
   const { sql } = await c.where(filter);
   const n = await c.facts.one<{ n: number }>(`SELECT count(*)::INTEGER n FROM packets WHERE ${sql}`);

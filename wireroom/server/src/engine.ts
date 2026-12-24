@@ -58,7 +58,7 @@ export function engineVersion(): string {
 
 /** The exact settings behind every stored fact, saved with the results. */
 export function decodeSettings() {
-  return { engine: engineVersion(), options: DECODE_OPTIONS, fields: FIELDS.map((f) => f.field), passes: 1 };
+  return { engine: engineVersion(), options: [...DECODE_OPTIONS, "--color"], fields: FIELDS.map((f) => f.field), passes: 1 };
 }
 const DECODE_OPTIONS = ["-n", "-o", "tcp.relative_sequence_numbers:TRUE", "-o", "ip.check_checksum:FALSE", "-o", "tls.desegment_ssl_records:TRUE"];
 
@@ -66,9 +66,21 @@ export interface RunOutcome { ok: boolean; error: string; rows: number }
 
 /** Decodes one part. Rows go straight to a file; progress comes from its last line. */
 export function decodePart(part: string, out: string, onProgress: (row: number) => void, signal?: AbortSignal): Promise<RunOutcome> {
-  const args = [...DECODE_OPTIONS, "-r", part, "-T", "fields", "-E", "separator=/t", "-E", `aggregator=${SEP}`, "-E", "occurrence=a", "-e", "frame.number"];
+  const args = [...DECODE_OPTIONS, "--color", "-r", part, "-T", "fields", "-E", "separator=/t", "-E", `aggregator=${SEP}`, "-E", "occurrence=a", "-e", "frame.number"];
   for (const f of FIELDS) args.push("-e", f.field);
   return runToFile(args, out, onProgress, 15 * 60_000, signal);
+}
+
+/** One field of every packet of a part. */
+export function columnPart(part: string, field: string, out: string): Promise<RunOutcome> {
+  return runToFile([...DECODE_OPTIONS, "-r", part, "-T", "fields", "-E", "separator=/t", "-E", `aggregator=${SEP}`, "-E", "occurrence=a", "-e", "frame.number", "-e", field], out, () => {}, 5 * 60_000);
+}
+
+/** Field names that begin with some text, as Wireshark's filter field offers them. */
+export async function completeField(start: string): Promise<{ f: string; n: string; t: number }[]> {
+  if (!/^[\w.-]{1,80}$/.test(start)) return [];
+  const r = await sharkd.use("", (s) => s.call("complete", { field: start })).catch(() => null);
+  return (r?.field ?? []).slice(0, 400).map((x: any) => ({ f: x.f, n: x.n ?? "", t: x.t ?? 0 }));
 }
 
 function runToFile(args: string[], out: string, onProgress: (row: number) => void, timeout: number, signal?: AbortSignal): Promise<RunOutcome> {

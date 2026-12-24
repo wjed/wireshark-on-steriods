@@ -14,13 +14,15 @@ const S = quote(SEP);
 export const packetId = (item: number, num: number) => item * 4294967296 + num;
 export const fromId = (id: number) => ({ item: Math.floor(id / 4294967296), num: id % 4294967296 });
 
-const TYPE: Record<string, string> = { text: "VARCHAR", ip: "VARCHAR", mac: "VARCHAR", num: "INTEGER", flag: "BOOLEAN" };
+const TYPE: Record<string, string> = { text: "VARCHAR", ip: "VARCHAR", mac: "VARCHAR", num: "INTEGER", big: "BIGINT", real: "DOUBLE", flag: "BOOLEAN" };
 const first = (c: string) => `CASE WHEN contains(${c}, ${S}) THEN split_part(${c}, ${S}, 1) ELSE ${c} END`;
 
 /** Where the decoder's text mentions another packet by its number inside the part. */
 export const LOCAL_REF = "([Rr]eassembled in #?|\\((?:request|reply|Call|Reply) [Ii]n |Dup ACK |Retrans |\\[req: #|Original Packet |\\[response to )(\\d+)";
 
 export class Facts {
+  /** True when the stored facts came from an older version and have to be worked out again. */
+  outdated = false;
   private constructor(private instance: DuckDBInstance, private pool: DuckDBConnection[], readonly file: string) {}
 
   static async open(file: string) {
@@ -66,6 +68,11 @@ export class Facts {
   }
 
   private async schema() {
+    const have = (await this.rows<{ column_name: string }>(`SELECT column_name FROM information_schema.columns WHERE table_name='packets'`)).map((r) => r.column_name);
+    if (have.length && FIELDS.some((f) => !have.includes(f.column))) {
+      this.outdated = true;
+      for (const t of ["packets", "more"]) await this.run(`DROP TABLE IF EXISTS ${t}`);
+    }
     const columns = FIELDS.map((f) => `${f.column} ${TYPE[f.type]}`).join(", ");
     await this.run(`CREATE TABLE IF NOT EXISTS packets (id BIGINT, item INTEGER, num INTEGER, ts BIGINT, len INTEGER, caplen INTEGER, part SMALLINT, seq INTEGER, off BIGINT,
       flag TINYINT, decoded BOOLEAN, conv INTEGER, src VARCHAR, dst VARCHAR, sport INTEGER, dport INTEGER, ${columns})`);
@@ -97,7 +104,7 @@ export class Facts {
       await this.run(`CREATE OR REPLACE TABLE ${raw} (seq INTEGER, ${FIELDS.map((f) => `${f.column} VARCHAR`).join(", ")}, part SMALLINT)`);
     }
     const select = FIELDS.map((f) =>
-      f.field === "tcp.stream" || f.field === "udp.stream" ? `CASE WHEN r.${f.column} IS NOT NULL THEN ck.s END AS ${f.column}` : f.type === "num" ? `${numeric(`r.${f.column}`)} AS ${f.column}`
+      f.field === "tcp.stream" || f.field === "udp.stream" ? `CASE WHEN r.${f.column} IS NOT NULL THEN ck.s END AS ${f.column}` : f.type === "num" || f.type === "big" ? `${numeric(`r.${f.column}`, TYPE[f.type])} AS ${f.column}` : f.type === "real" ? `TRY_CAST(${first(`r.${f.column}`)} AS DOUBLE) AS ${f.column}`
         : f.type === "flag" ? `(r.${f.column} IS NOT NULL) AS ${f.column}` : f.type === "text" ? `r.${f.column}` : `${first(`r.${f.column}`)} AS ${f.column}`).join(", ");
     const a = (v: string) => `COALESCE(${first(`r.ip_${v}`)}, ${first(`r.ipv6_${v}`)}, ${v === "src" ? first("r.arp_src_proto_ipv4") : first("r.arp_dst_proto_ipv4")}, ${first(`r.eth_${v}`)})`;
     const port = (v: string) => `COALESCE(${numeric(`r.tcp_${v}`)}, ${numeric(`r.udp_${v}`)})`;
@@ -139,9 +146,9 @@ export class Facts {
 }
 
 /** Decoder numbers come as 12, 0x0018, True or False. */
-function numeric(c: string) {
+function numeric(c: string, type = "INTEGER") {
   const v = first(c);
-  return `CASE WHEN ${c} IS NULL THEN NULL WHEN starts_with(${c}, '0x') THEN TRY_CAST(${v} AS INTEGER) WHEN ${v}='True' THEN 1 WHEN ${v}='False' THEN 0 ELSE TRY_CAST(${v} AS INTEGER) END`;
+  return `CASE WHEN ${c} IS NULL THEN NULL WHEN starts_with(${c}, '0x') THEN TRY_CAST(${v} AS ${type}) WHEN ${v}='True' THEN 1 WHEN ${v}='False' THEN 0 ELSE TRY_CAST(${v} AS ${type}) END`;
 }
 
 function plain(v: unknown): unknown {

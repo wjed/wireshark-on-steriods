@@ -13,6 +13,7 @@ import { checkAgain, plainFilters } from "../server/src/report.ts";
 import { followStream, packetDetail, refsFor, writeMixed } from "../server/src/slices.ts";
 import { entities, entityPage, exportRows, graph, overview, packetList } from "../server/src/views.ts";
 import { check } from "./check.ts";
+import { nativeTests } from "./native.ts";
 
 /** Each is answered by the database and by the engine. The packets have to be the same ones. */
 const FILTERS = (t: any) => [
@@ -108,6 +109,8 @@ export async function caseTests(id: string, truthFile: string, full: boolean) {
     for (const kind of ["device", "address", "name", "account", "file"]) { const list = await entities(c, kind, ""); assert.ok(list.length, kind); for (const x of list.slice(0, 3) as any[]) { const p: any = await entityPage(c, kind, x.id, kind === "device" ? x.item : ""); assert.ok(p && p.totals.n > 0, `${kind} ${x.id}`); } }
     for (const all of [false, true]) { const g = await graph(c, all); assert.ok(g.nodes.length > 10 && g.edges.length > 10); for (const e of g.edges.filter((v) => v.key).slice(0, 12)) assert.ok((await packetList(c, e.filter, 0, 1)).total > 0, e.filter); }
   });
+
+  await nativeTests(c, full ? ["C"] : ["C", "D"]);
 
   // The authority lock ---------------------------------------------------------------------------
   const B = c.item("B"), D = c.item("D"), partBytes = (i: typeof B) => i.split!.parts.map((p) => fs.readFileSync(path.join(c.partDir(i), p.file)));

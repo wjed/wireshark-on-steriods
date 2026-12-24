@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 const KEY = document.querySelector<HTMLMetaElement>('meta[name="wireroom-key"]')!.content;
 export type Role = "field" | "intake" | "analysis" | "review";
 let role: Role = (localStorage.getItem("role") as Role) || "analysis";
+export const getRole = () => role;
 export const setApiRole = (r: Role) => { role = r; localStorage.setItem("role", r); };
 
 let person = localStorage.getItem("person") ?? "";
@@ -42,6 +43,8 @@ export function useRoute() {
 }
 
 export interface Shared {
+  /** Opens a window over the screen, or brings it to the front. */
+  win: (w: { id: string; title: string; body: import("react").ReactNode; w?: number; h?: number }) => void; shut: (id: string) => void;
   boot: any; data: any; caseId: string; role: Role; setRole: (r: Role) => void; reload: () => Promise<void>; live: any; receiving: Record<string, { phase: string; done: number; size: number }>;
   say: (text: string, bad?: boolean) => void; go: (screen: string, params?: Record<string, string | number | undefined>) => void;
 }

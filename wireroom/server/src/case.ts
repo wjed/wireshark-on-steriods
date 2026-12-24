@@ -12,8 +12,9 @@ import { spawnSync } from "node:child_process";
 import { analyze, type Analysis } from "./analysis.ts";
 import { CORES, DATA, engineEnv, rules, tool } from "./config.ts";
 import { CustodyLog } from "./custody.ts";
-import { checkFilter, decodePart, decodeSettings, filterPart, inParallel, sha256File, sharkd } from "./engine.ts";
+import { checkFilter, columnPart, decodePart, decodeSettings, filterPart, inParallel, sha256File, sharkd } from "./engine.ts";
 import { Facts, fromId, packetId, quote } from "./facts.ts";
+import { BY_FIELD } from "./fields.ts";
 import { FilterError, plan, type Names } from "./filter.ts";
 import { detectFormat } from "./pcap.ts";
 import type { PartInfo, SplitJob, SplitPolicy, SplitResult } from "./splitter.ts";
@@ -51,7 +52,7 @@ export class CaseError extends Error { constructor(message: string, readonly sta
 const now = () => new Date().toISOString();
 const nsOf = (iso: string) => String(BigInt(Date.parse(iso)) * 1_000_000n);
 
-export interface CaseInfo { id: string; name: string; summary: string; question: string; created: string; deliveryFolder?: string; timeNote?: string; demo?: boolean; first?: boolean }
+export interface CaseInfo { id: string; name: string; summary: string; question: string; created: string; deliveryFolder?: string; timeNote?: string; demo?: boolean; first?: boolean; quick?: boolean }
 
 export class Case extends EventEmitter {
   readonly dir: string;
@@ -91,6 +92,8 @@ export class Case extends EventEmitter {
     try { fs.rmSync(path.join(c.dir, "derived", "slices"), { recursive: true, force: true }); } catch { /* still open somewhere; they are only copies */ }
     c.facts = await Facts.open(path.join(c.dir, "derived", "facts.duckdb"));
     c.analysis = c.get("derived", "analysis");
+    // Facts can always be worked out again from the evidence, so a new version simply does that.
+    if (c.facts.outdated) for (const i of c.items) if (i.status === "ready" && i.stored) { i.status = "waiting"; c.saveItem(i); }
     for (const i of c.items) if (i.status === "waiting") c.enqueue(i.id);
     return c;
   }
@@ -346,6 +349,7 @@ export class Case extends EventEmitter {
     item.timings.store = (performance.now() - storeStart) / 1000;
     item.timings.searchable = (Date.now() - Date.parse(item.receivedAt)) / 1000;
     this.engineResults.clear();
+    this.columns.clear();
     const { indexFile: _, ...rest } = split;
     item.split = rest;
     item.settings = decodeSettings();
@@ -509,6 +513,40 @@ export class Case extends EventEmitter {
     await this.facts.run(`CREATE OR REPLACE TABLE ${table} AS SELECT p.id FROM read_csv(${quote(tmp.replace(/\\/g, "/"))}, header=false, auto_detect=false, columns={'item':'INTEGER','part':'SMALLINT','seq':'INTEGER'}) e JOIN packets p USING (item, part, seq)`);
     fs.rmSync(tmp);
     return table;
+  }
+
+  private columns = new Map<string, Promise<{ sql: string; num: boolean }>>();
+  /** Any field of the engine as a column. What the database does not keep is asked from the engine once, for every packet. */
+  column(field: string): Promise<{ sql: string; num: boolean }> {
+    const own: Record<string, [string, boolean]> = { "frame.number": ["num", true], "frame.len": ["len", true], "frame.cap_len": ["caplen", true], "tcp.port": ["concat_ws(', ', tcp_srcport, tcp_dstport)", false], "udp.port": ["concat_ws(', ', udp_srcport, udp_dstport)", false] };
+    if (own[field]) return Promise.resolve({ sql: own[field][0], num: own[field][1] });
+    const spec = BY_FIELD.get(field);
+    if (spec && spec.type !== "flag") return Promise.resolve({ sql: spec.column, num: ["num", "big", "real"].includes(spec.type) });
+    if (!/^[a-zA-Z][\w.-]{1,120}$/.test(field) || field.startsWith("wr.")) return Promise.reject(new CaseError("That cannot be a column."));
+    let job = this.columns.get(field);
+    if (!job) {
+      job = this.engineColumn(field);
+      this.columns.set(field, job);
+      job.catch(() => this.columns.delete(field));
+    }
+    return job;
+  }
+  private async engineColumn(field: string) {
+    const reason = await checkFilter(field);
+    if (reason) throw new CaseError(reason);
+    const parts = await this.facts.rows<{ item: number; part: number }>(`SELECT item, part, count(*) n FROM packets GROUP BY 1,2 ORDER BY 3 DESC`), table = `col_${crypto.createHash("sha1").update(field).digest("hex").slice(0, 14)}`, files: string[] = [];
+    try {
+      await inParallel(parts, CORES, async (p) => {
+        const out = path.join(this.dir, "derived", `${table}-${p.item}-${p.part}.tsv`);
+        files.push(out);
+        const r = await columnPart(path.join(this.partDir(this.items[p.item - 1]), `part-${String(p.part).padStart(2, "0")}.pcapng`), field, out);
+        if (!r.ok) throw new CaseError(`The engine could not read this field: ${r.error}`);
+      });
+      const list = files.filter((f) => fs.statSync(f).size > 0).map((f) => quote(f.replace(/\\/g, "/")));
+      await this.facts.run(`CREATE OR REPLACE TABLE ${table} AS SELECT p.id, left(e.value, 400) AS value FROM (SELECT *, regexp_extract(filename, '-(\\d+)-(\\d+)\\.tsv$', 1)::INTEGER item, regexp_extract(filename, '-(\\d+)-(\\d+)\\.tsv$', 2)::SMALLINT part FROM read_csv([${list.join(",")}], header=false, auto_detect=false, delim='\t', quote='', escape='', nullstr='', filename=true, ignore_errors=true, strict_mode=false, max_line_size=33554432, columns={'seq':'INTEGER','value':'VARCHAR'})) e JOIN packets p USING (item, part, seq) WHERE e.value IS NOT NULL`);
+    } finally { for (const f of files) fs.rmSync(f, { force: true }); }
+    const kind = await this.facts.one<{ num: boolean }>(`SELECT COALESCE(bool_and(TRY_CAST(value AS DOUBLE) IS NOT NULL), false) num FROM (SELECT value FROM ${table} LIMIT 2000)`);
+    return { sql: `(SELECT any_value(x.value) FROM ${table} x WHERE x.id = packets.id)`, num: kind.num };
   }
 
   packetIds(letter: string, nums: number[]) { const i = this.item(letter); return nums.map((n) => packetId(i.id, n)); }

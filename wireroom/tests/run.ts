@@ -2,6 +2,7 @@
 //   node dist/tests.mjs unit              seconds
 //   node dist/tests.mjs case              a small generated case, end to end (about 2 minutes)
 //   node dist/tests.mjs full              the two finished demo cases against their truth files
+//   node dist/tests.mjs native <case> C,D  the rebuilt parts of Wireshark's window against tshark
 //   node dist/tests.mjs split [1/4]       split against unsplit on Wireshark's own sample captures
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -10,6 +11,8 @@ import path from "node:path";
 import { DATA, ROOT } from "../server/src/config.ts";
 import { sharkd, stopEngines } from "../server/src/engine.ts";
 import { caseTests, serviceTests } from "./case.ts";
+import { Case } from "../server/src/case.ts";
+import { nativeTests } from "./native.ts";
 import { tally } from "./check.ts";
 import { splitTest } from "./split.ts";
 import { unitTests } from "./unit.ts";
@@ -26,7 +29,8 @@ else if (what === "case") {
   await serviceTests("test-case", path.join(folder, "truth.json"));
   await sharkd.forget("");
   fs.rmSync(path.join(DATA, "cases", "test-case"), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-} else if (what === "full") for (const id of ["silent-harbor", "copper-lantern"]) await caseTests(id, path.join(DATA, "demo", id, "truth.json"), true);
+} else if (what === "native") { const c = await Case.open(arg); await nativeTests(c, (process.argv[4] ?? "C").split(",")); await sharkd.forget(""); c.close(); }
+else if (what === "full") for (const id of ["silent-harbor", "copper-lantern"]) await caseTests(id, path.join(DATA, "demo", id, "truth.json"), true);
 else if (what === "split") {
   const r = await splitTest(arg), known = JSON.parse(fs.readFileSync(path.join(ROOT, "tests", "split-known.json"), "utf8")).files;
   console.log(`${r.files} sample files. ${r.onePart} hold a single pair of hosts, ${r.notCapture} are not readable captures. ${r.compared} compared: ${r.same} the same, ${r.differ.length} different. ${r.packets - r.packetsDiffer} of ${r.packets} packets the same.`);

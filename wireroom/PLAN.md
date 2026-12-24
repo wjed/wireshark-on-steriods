@@ -2,7 +2,36 @@
 
 Kept current so that the work can be picked up from here.
 
-## State
+## Round two: Wireshark, and what comes after it
+
+The goal: someone who knows Wireshark sits down and is at home. Same menus, same keys, same three panes, same colors. Then the capture goes further than Wireshark takes it: through Zeek, through a pipeline that reshapes the records, and out to a file. At every step the screen shows what went in, what came out and what changed, and every record still leads back to its packets.
+
+Steps, in order. Each one ends with something that runs and a test that proves it.
+
+| Step | What | Done when | State |
+|---|---|---|---|
+| A1 | More facts per packet: coloring rule, expert notes, TCP sequence, acknowledgment, window, round trip time. The engine works them out, not WIREROOM | Colors and expert counts equal tshark's on the demonstration case | next |
+| A2 | Wireshark's window: menu bar, toolbar, filter bar with completion, list, tree and bytes, status bar. Screens move from the side to tabs, so the list gets the full width | Every menu entry does something. Nothing is grayed out "for later" | |
+| A3 | Its habits: right-click menu, apply and prepare as filter, conversation filter, follow, mark, time reference, colorize conversation, find, go to, history, sort by column, field as column, time formats, name resolution, zoom | All keys from Wireshark's own menu file work, checked in a real window | |
+| A4 | File, Open: any capture straight from disk, without a delivery sheet. The authority question stays: "sample or own traffic" is an answer, silence is not | A sample capture is open and searchable in under 10 seconds | |
+| A5 | Statistics: file properties, protocol hierarchy, conversations, endpoints, packet lengths, I/O graph, flow graph, TCP stream graphs, DNS, HTTP, resolved addresses, expert information | Hierarchy, conversations and endpoints equal `tshark -z` on the same packets | |
+| B1 | Zeek itself, built from its official source, run on the parts behind the lock. Never a stand-in with Zeek's name | `zeek.exe -r` writes conn.log on this PC | building |
+| B2 | Every log line tied to its packets: item and part are known, then address, port and time | At least 99 % of conn.log lines find their packets, and the rest say so | |
+| B3 | Zeek screen: how many packets became how many lines, log by log. Click a line: the packets behind it, and which packet field each value came from | |  |
+| C1 | Pipeline engine: source, routes, functions, destinations. Expressions have a small language of their own, no JavaScript is run. Work happens in a separate thread with a time limit | Unit tests for every function | |
+| C2 | Pipeline editor: steps on the left, records on the right, before and after, added, changed, removed and dropped marked by color and sign, events and bytes per step, play through the steps | |  |
+| C3 | Whole run over all records, output to files on this PC, entry in the custody log, and the flow drawn from source to destination | Every output record leads back to its packets, also after grouping | |
+| D | Trace one conversation through everything: bytes, packets, Zeek lines, pipeline, output, side by side on one screen | |  |
+| E | Tests, a rehearsal in a real window, README and demo script, second opinion on every number shown | All tests pass, no page errors | |
+
+Rules for this round:
+
+- **Names.** Only output of the real Zeek is called Zeek. The pipeline borrows ideas that Cribl Stream made popular, but it is WIREROOM's own and says so. Cribl runs on Linux only and its free license sends usage data, so it cannot be part of this.
+- **The lock comes first.** Zeek and the pipeline read what the lock lets through, never the evidence file.
+- **Offline.** Destinations are files on this PC. Nothing is sent anywhere.
+- **If Zeek cannot be built here,** the Zeek screen is not shown, the pipeline works on packets and conversations, and the README says how to add Zeek.
+
+## Round one
 
 | Slice | State |
 |---|---|
@@ -18,7 +47,7 @@ Kept current so that the work can be picked up from here.
 
 Last full rehearsal: December 23, 2026, evening, with the five files dropped onto the page. No errors. All tests passed.
 
-## Next
+## Next after that
 
 - Use the fork's own build as the engine once it has been released or validated, and then `values` instead of tshark text.
 - Try the detectors on real, labeled traffic. Both cases here come from one generator.

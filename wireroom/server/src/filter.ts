@@ -107,7 +107,7 @@ export function parse(text: string): Node {
 const PROTOCOLS = new Set(["eth", "ip", "ipv6", "tcp", "udp", "icmp", "icmpv6", "arp", "dhcp", "rtp", "rtcp", "ntp", "mdns", "llmnr", "nbns"]);
 const STRINGS = new Set(["dns.qry.name", "dns.cname", "http.request.method", "http.host", "http.request.uri", "http.user_agent", "http.cookie", "http.set_cookie", "http.content_type",
   "http.referer", "http.date", "http.authbasic", "urlencoded-form.key", "urlencoded-form.value", "tls.handshake.extensions_server_name", "tls.handshake.ja4", "dhcp.option.hostname",
-  "ftp.request.command", "ftp.request.arg", "smtp.req.command", "imf.subject", "sip.Method", "sip.from.user", "sip.to.user", "sip.Call-ID"]);
+  "ftp.request.command", "ftp.request.arg", "smtp.req.command", "imf.subject", "sip.Method", "sip.from.user", "sip.to.user", "sip.Call-ID", "frame.coloring_rule.name"]);
 const COUNTS = new Set(["tls.handshake.type", "tls.record.content_type"]);
 const FLAGS: Record<string, number> = { "tcp.flags.fin": 1, "tcp.flags.syn": 2, "tcp.flags.reset": 4, "tcp.flags.push": 8, "tcp.flags.ack": 16, "tcp.flags.urg": 32 };
 const PRESENCE: Record<string, string> = { "http.request": "http_request_method", "http.response": "http_response_code" };
@@ -182,6 +182,10 @@ function compare(field: string, op: string, v: Value, names: Names): string {
     if (op !== "==") throw new FilterError("wr.app can only be compared with ==.");
     return `(conv IN (SELECT conv FROM convs WHERE app = ${quote(v.text)}))`;
   }
+  if (field === "wr.expert") {              // one message of Wireshark's expert, word for word
+    if (op !== "==") throw new FilterError("wr.expert can only be compared with ==.");
+    return `COALESCE(list_contains(string_split(expert, ${quote(SEP)}), ${quote(v.text)}), false)`;
+  }
   if (field === "frame.time_epoch" || field === "frame.time" || field === "frame.time_utc") {
     const ns = field === "frame.time_epoch" ? epochNs(v.text) : dateNs(v.text);
     return `(ts ${sqlOp(op)} ${ns})`;
@@ -220,9 +224,10 @@ function one(field: string, op: string, v: Value): string {
   if (!spec || spec.type === "flag" || field.startsWith("_ws.")) throw new NotHere(field);
   const c = spec.column;
   const also = (test: string) => `(id IN (SELECT id FROM more WHERE field=${quote(field)} AND ${test}))`;
-  if (spec.type === "num") {
+  if (spec.type === "real") throw new NotHere(field);
+  if (spec.type === "num" || spec.type === "big") {
     const o = sqlOp(op), x = whole(v);
-    return `(COALESCE(${c} ${o} ${x}, false) OR ${also(`TRY_CAST(value AS INTEGER) ${o} ${x}`)})`;
+    return `(COALESCE(${c} ${o} ${x}, false) OR ${also(`TRY_CAST(value AS BIGINT) ${o} ${x}`)})`;
   }
   if (spec.type === "mac") {
     if (op !== "==" || v.quoted || !/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(v.text)) throw new NotHere("mac");
@@ -270,7 +275,7 @@ export function show(n: Node): string {
   }
 }
 
-const OURS = /\bwr\.[a-z]+|\bframe\.number\b|\b(tcp|udp)\.stream\b/;
+const OURS = /\bwr\.[a-z]+|\bframe\.coloring_rule\.name\b|\bframe\.number\b|\b(tcp|udp)\.stream\b/;
 
 export interface Plan {
   /** SQL for the part the database answers. */

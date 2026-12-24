@@ -171,8 +171,9 @@ export async function packetDetail(c: Case, letter: string, num: number, whole =
   relabel(d.tree, frame, num, letter);
   renumber(d.tree, slice.nums);
   restate(d.tree, p, slice);
+  const span = await c.facts.one(`SELECT (min(ts)/1000000.0)::DOUBLE t0, (max(ts)/1000000.0)::DOUBLE t1, arg_min(eth_src, ts) es, arg_min(eth_dst, ts) ed FROM packets WHERE conv=${p.conv}`);
   return {
-    item: letter, num, conv: p.conv, stream: p.tcp_stream !== null ? { kind: "tcp", n: p.tcp_stream } : p.udp_stream !== null ? { kind: "udp", n: p.udp_stream } : null, flag: p.flag, authority: p.flag ? withheld(c, p) : "", decoded: p.decoded, ts: p.ts, len: p.len, caplen: p.caplen,
+    span, item: letter, num, conv: p.conv, stream: p.tcp_stream !== null ? { kind: "tcp", n: p.tcp_stream } : p.udp_stream !== null ? { kind: "udp", n: p.udp_stream } : null, flag: p.flag, authority: p.flag ? withheld(c, p) : "", decoded: p.decoded, ts: p.ts, len: p.len, caplen: p.caplen,
     tree: d.tree, bytes: d.bytes ?? "", sources: d.ds ?? [], follow: (d.fol ?? []).map((f: string[]) => f[0]), color: d.bg ? { bg: d.bg, fg: d.fg } : null,
     slice: { packets: slice.nums.length, conversation: slice.total, whole: slice.whole }, ms: { cut: cutDone - start, decode: performance.now() - cutDone },
   };
