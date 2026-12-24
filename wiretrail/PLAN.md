@@ -162,3 +162,13 @@ Last full rehearsal: December 23, 2026, evening, with the five files dropped ont
 | New detectors | `actions.ts`: steady streams that stop, controllers switched outside of all routine, one account on two computers, chats that can be read. They know nothing of the case. Limits are in `ACTION_LIMITS` | done. The two older cases bring no new alert from them |
 | Small edition | The same case as samples 14 to 18, for everyone who has the program | done |
 | Pictures | A recovered picture can be shown, only on request, and the custody log keeps who did | done |
+
+## Round nine: no blinking, a tour, a front page, the Mac
+
+| What | Done when | State |
+|---|---|---|
+| Blinking | Two causes. Rows and the details pane were empty while the next ones loaded: the last complete picture now stays. And the browser engine pulled the whole page up at an edge: switched off in the page and in the program | done. 872 blinking frames before, none after, checked frame by frame in the program in three themes |
+| Touchpad | Small movements are added up until they make a row (`wheelRows`) | done |
+| Tour | `tour.ts`, with Driver.js (MIT). It points at the real window and opens the real views | done |
+| Front page | `.github/README.md`, so that Wireshark's own README stays as it is | done |
+| Mac | `desktop/mac/main.swift` and `tools/package-mac.mjs`. Built and tested on GitHub's Macs from the branch `mac-build`, which holds nothing but that workflow | see the release |

@@ -39,7 +39,10 @@ export const WIRESHARK = [path.join(ENGINE, `Wireshark${ext}`), "C:\\Program Fil
 export const PROFILE = path.join(DATA, "engine-profile");
 export function engineEnv(): NodeJS.ProcessEnv {
   fs.mkdirSync(PROFILE, { recursive: true });
-  return { ...process.env, WIRESHARK_CONFIG_DIR: PROFILE, TZ: "UTC" };
+  // Inside our Mac program the engine is not where it looks for its own files: coloring rules, names, sound for calls.
+  const home = path.join(ENGINE, ".."), data = path.join(home, "Resources", "share", "wireshark"), plugins = path.join(home, "PlugIns", "wireshark");
+  const own = process.platform === "darwin" && !ENGINE.includes(".app/Contents/MacOS") || ENGINE.endsWith("/app/engine/MacOS") ? { ...(fs.existsSync(data) ? { WIRESHARK_DATA_DIR: data } : {}), ...(fs.existsSync(plugins) ? { WIRESHARK_PLUGIN_DIR: plugins } : {}) } : {};
+  return { ...process.env, ...own, WIRESHARK_CONFIG_DIR: PROFILE, TZ: "UTC" };
 }
 
 export interface Brand {

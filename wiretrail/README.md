@@ -1,22 +1,24 @@
 # Wiretrail
 
+This is the detailed page. The introduction, with pictures and downloads, is the [front page](../.github/README.md). See also [how it works](docs/HOW-IT-WORKS.md), [for government teams](docs/FOR-GOVERNMENT.md) and [the AI behind it](docs/HOW-AI-HELPED.md).
+
 Wireshark, and what comes after it. The window works like Wireshark, with its menus, keys and colors, over all captures of a case at once. From there the packets go through Zeek and through a pipeline that reshapes the records, and every step shows what went in, what came out and what changed. At the end stands an explanation in which every statement leads back to the packets that prove it.
 
 **Demonstration software. Not affiliated with or endorsed by any government agency. Synthetic data.** Built on the Wireshark engine. Not affiliated with the Wireshark Foundation.
 
 ## Start
 
-**The program:** download the zip file from the [releases](https://github.com/wjed/wireshark-on-steriods/releases), unpack it, double-click `Wiretrail.exe`. It needs Windows 10 or 11 and nothing else: Wireshark's decoder and Zeek are inside. If Wireshark itself is installed too, any selection can be handed over to it. Everything else is inside, Zeek too. Windows may warn that it does not know the program, because it is not signed.
+**The program:** download the zip file from the [releases](https://github.com/wjed/wireshark-on-steriods/releases), unpack it, double-click `Wiretrail.exe`. It needs Windows 10 or 11 and nothing else: Wireshark's decoder and Zeek are inside. The first start offers a short tour, and **Help**, **Take the Tour** repeats it. If Wireshark itself is installed too, any selection can be handed over to it. Windows may warn that it does not know the program, because it is not signed.
 
 **From the source:** double-click `Wiretrail.cmd`. The first start builds the app, generates the demonstration evidence and works through it. That takes a few minutes and needs a network once, for the npm packages. After that it works with the cable pulled.
 
-For the source you need Windows 10 or 11, Wireshark 4.6 or later, Node.js 22 or later, Python 3 with numpy, Git for Windows (its `openssl` is used once) and Microsoft Edge (for the PDF).
+For the source you need Windows 10 or 11, Wireshark 4.6 or later, Node.js 22 or later, Python 3 with numpy and pillow, Git for Windows (its `openssl` is used once) and Microsoft Edge (for the PDF).
 
 The demonstration script is in [docs/DEMO.md](docs/DEMO.md).
 
 ## Something to look at
 
-**File, Open Sample** has nine small captures, from an ordinary office morning to data hidden in name lookups. They are in [samples](samples). **File, Make a Huge Test Capture** makes one of up to 50 million packets out of them. All of it is generated, no real network is in it.
+**File, Open Sample** has eleven practice captures, from a museum theft in five recordings to an ordinary office morning. They are in [samples](samples). **File, Make a Huge Test Capture** makes one of up to 50 million packets out of them. All of it is generated, no real network is in it.
 
 On the PC it was written on, a capture of 6 million packets (3.3 GB) could be searched after 3 minutes on six cores. After that, common filters took less than 0.1 seconds, statistics less than a second, and Zeek 3.6 minutes.
 

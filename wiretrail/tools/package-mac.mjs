@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), ".."), read = (f) => JSON.parse(fs.readFileSync(path.join(root, f), "utf8"));
-const name = read("brand/brand.json").name, version = read("package.json").version, arch = process.arch, [base = path.join(root, "..", "..", "out"), shark = "/Applications/Wireshark.app"] = process.argv.slice(2);
+const name = read("brand/brand.json").name, version = read("package.json").version, arch = process.env.MAC_ARCH ?? process.arch, foreign = arch !== process.arch, [base = path.join(root, "..", "..", "out"), shark = "/Applications/Wireshark.app"] = process.argv.slice(2);
 const bundle = path.join(base, `${name}.app`), contents = path.join(bundle, "Contents"), app = path.join(contents, "Resources", "app"), run = (c, ...a) => execFileSync(c, a, { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" });
 if (process.platform !== "darwin") throw new Error("This runs on a Mac.");
 fs.rmSync(bundle, { recursive: true, force: true });
@@ -18,8 +18,15 @@ const copy = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true })
 for (const f of ["README.md", "package.json", "brand", "policy", "docs", "samples", "zeek"]) copy(path.join(root, f), path.join(app, f));
 for (const f of ["server.mjs", "split-worker.mjs", "flow-worker.mjs", "print-worker.mjs", "search-worker.mjs", "cli.mjs", "web"]) copy(path.join(root, "dist", f), path.join(app, "dist", f));
 const parts = ["@duckdb/node-api", "@duckdb/node-bindings", `@duckdb/node-bindings-darwin-${arch}`];
+if (!fs.existsSync(path.join(root, "node_modules", parts[2]))) throw new Error(`${parts[2]} is missing. Install it first.`);
 for (const m of [...parts, "detect-libc"]) if (fs.existsSync(path.join(root, "node_modules", m))) copy(path.join(root, "node_modules", m), path.join(app, "node_modules", m));
-copy(fs.realpathSync(process.execPath), path.join(app, "runtime", "node"));
+if (foreign) {                                    // the same Node.js for the other kind of Mac, checked against the list of its makers
+  const v = process.version, file = `node-${v}-darwin-${arch}.tar.gz`, at = `https://nodejs.org/dist/${v}/`, tmp = fs.mkdtempSync(path.join(base, "node-")), tar = path.join(tmp, file);
+  run("curl", "-fsSLo", tar, at + file);
+  const want = run("curl", "-fsSL", `${at}SHASUMS256.txt`).split("\n").find((l) => l.endsWith(`  ${file}`)).split(" ")[0], got = run("shasum", "-a", "256", tar).split(" ")[0];
+  if (want !== got) throw new Error("Node.js did not arrive as published.");
+  run("tar", "-xzf", tar, "-C", tmp); copy(path.join(tmp, file.replace(".tar.gz", ""), "bin", "node"), path.join(app, "runtime", "node")); fs.rmSync(tmp, { recursive: true });
+} else copy(fs.realpathSync(process.execPath), path.join(app, "runtime", "node"));
 
 // The engine keeps the folder layout of Wireshark.app, because its programs look for their libraries from there.
 const from = path.join(shark, "Contents"), engine = path.join(app, "engine"), programs = ["tshark", "sharkd", "editcap"];

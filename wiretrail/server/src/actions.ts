@@ -190,6 +190,8 @@ export async function findTalks(c: Case, name: (item: number, ip: string) => str
   }
   // The same talk, recorded somewhere else as well: keep the fuller one. The clocks may still disagree by some minutes.
   const holds = (big: Talk, small: Talk) => big !== small && big.item !== small.item && big.room === small.room && small.lines.every((l) => big.lines.some((k) => k.who === l.who && k.text === l.text && Math.abs(Number(BigInt(k.ts) - BigInt(l.ts))) < 900e9));
+  // Of two equal ones, the one that knows more of the people counts: the recording at the server.
+  out.sort((x, y) => new Set(y.people.map((p) => p.name)).size - new Set(x.people.map((p) => p.name)).size || (x.item < y.item ? -1 : 1));
   const once = out.filter((t) => { const full = out.find((x) => holds(x, t) && (!holds(t, x) || out.indexOf(x) < out.indexOf(t))); if (full) (full.copies ??= []).push(t.item); return !full; });
   return once.sort((x, y) => (BigInt(x.lines[0].ts) < BigInt(y.lines[0].ts) ? -1 : 1));
 }
