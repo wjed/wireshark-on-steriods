@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Case } from "./case.ts";
 import { detect, type Alert } from "./detect.ts";
-import { inParallel, sharkd } from "./engine.ts";
+import { discard, inParallel, sharkd } from "./engine.ts";
 import { quote } from "./facts.ts";
 import { matchDevices, type Match } from "./match.ts";
 import { cut, type PacketRef } from "./slices.ts";
@@ -136,7 +136,7 @@ async function recoverFiles(c: Case, notes: string[]): Promise<FileFact[]> {
         }
       });
     } catch (e) { notes.push(`Files in one conversation of item ${item.letter} could not be recovered: ${(e as Error).message}`); }
-    if (job.bytes > 5e6) { await sharkd.forget(slice.file); fs.rmSync(slice.file, { force: true }); }
+    if (job.bytes > 5e6) { await sharkd.forget(slice.file); discard(slice.file); }
   });
   return out.sort((a, b) => (BigInt(a.ts) < BigInt(b.ts) ? -1 : 1));
 }

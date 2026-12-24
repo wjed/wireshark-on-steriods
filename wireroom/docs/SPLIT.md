@@ -6,12 +6,12 @@ Decoding on all cores means splitting a capture first. Packets between the same 
 |---|---|
 | Sample files up to 3 MB | 2,533 |
 | Compared (more than one pair of hosts, and the decoder does not crash on them) | 502 |
-| Identical in every field, stream numbers included | 447 |
-| Different | 55 |
+| Identical in every field, stream numbers included | 444 |
+| Different | 58 |
 | Packets compared | 79,455 |
-| Packets identical | 78,611 (98.9%) |
+| Packets identical | 78,592 (98.9%) |
 
-Every difference is explained. 25 files are listed one by one in `tests/split-known.json`. In the other 30 only stream numbers differ, because one conversation appears both directly and inside a tunnel and so ends up in two parts. The test checks that this really is the cause. Any other difference fails the test.
+Every difference is explained. 30 files are listed one by one in `tests/split-known.json`. In the others only stream numbers differ, because one conversation appears both directly and inside a tunnel and so ends up in two parts. The test checks that this really is the cause. Any other difference fails the test.
 
 ## What is kept together on purpose
 
@@ -26,7 +26,8 @@ Every difference is explained. 25 files are listed one by one in `tests/split-kn
 2. **A question to everyone, an answer to one.** Some discovery protocols use a port that the decoder only learns from the broadcast.
 3. **One connection over several addresses** (SCTP). Relative counters restart.
 4. **Two devices agree over IP, then talk without it** (PROFINET). The plain Ethernet frames stay in part 0.
-5. **Files that mix network packets with exported data** that has no addresses.
+5. **Notes of the expert that compare hosts.** The check of IPsec sequence numbers, for example, looks only at the key number, even across different hosts.
+6. **Files that mix network packets with exported data** that has no addresses.
 
 In all of these the bytes, addresses, ports, sizes and times are right. What is missing is the name of an inner protocol or part of the summary line.
 
@@ -36,4 +37,4 @@ The decoder counts streams from 0 in each part. WIREROOM counts them again over 
 
 ## Numbers in the decoder's own text
 
-The decoder writes things like "request in 29" with the packet numbers of the part. WIREROOM replaces these with the original numbers, in the list and in the decoded tree.
+The decoder writes things like "request in 29" with the packet numbers of the part. WIREROOM replaces these with the original numbers, in the list, in the notes of the expert and in the decoded tree.

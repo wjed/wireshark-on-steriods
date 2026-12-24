@@ -231,5 +231,27 @@ export async function serviceTests(id: string, truthFile: string) {
     await check("sealed packets stay sealed through the service", async () => { const r = await ask(`/api/cases/${id}/packet/D/${truth.items.D.packets}`, as("review")); assert.equal(r.status, 403); assert.match(r.text, /sealed/); });
     await check("roles are enforced by the service, not only on screen", async () => { assert.equal((await ask(`/api/cases/${id}/export`, as("field"), "POST", '{"filter":"dns","format":"csv"}')).status, 403); assert.equal((await ask(`/api/cases/${id}/items/D/sealed`, as("analysis"), "POST", '{"open":true,"reason":"long enough reason"}')).status, 403); });
     await check("odd input gets an answer, not a crash", async () => { for (const p of [`/api/cases/${encodeURIComponent("../x")}`, `/api/cases/${id}/packets?filter=${encodeURIComponent("';DROP TABLE packets;--")}`, `/api/cases/${id}/packets?filter=${encodeURIComponent('dns.qry.name == "x\' OR 1=1 --"')}`, `/api/cases/${id}/entity/device?id=${encodeURIComponent("' OR '1'='1")}&item=A`]) assert.ok([200, 400, 404].includes((await ask(p, as("analysis"))).status), p); assert.ok(JSON.parse((await ask(`/api/cases/${id}/packets?filter=`, as("analysis"))).text).total > 1000); });
+    const json = async (role: string, method: string, p: string, body?: unknown) => { const r = await ask(`/api${p}`, as(role), method, body ? JSON.stringify(body) : ""); return { status: r.status, body: r.text ? JSON.parse(r.text) : null }; };
+    await check("a flow runs through the service, only for those who may, and a pin outlives the run", async () => {
+      const flow = { id: "s", name: "Service", source: { kind: "packets", filter: "dns" }, routes: [{ id: "r", name: "r", filter: "true", pipeline: "p", output: "o", final: true }], outputs: [{ id: "o", name: "o", type: "csv" }], pipelines: [{ id: "p", name: "p", functions: [{ key: "a", id: "aggregation", filter: "true", conf: { timeWindow: "1d", groupbys: ["src"], aggregations: ["count().as(n)"] } }] }] };
+      assert.equal((await json("field", "POST", `/cases/${id}/flow/run`, { flow })).status, 403);
+      assert.equal((await json("intake", "POST", `/cases/${id}/zeek`)).status, 403);
+      const run = await json("analysis", "POST", `/cases/${id}/flow/run`, { flow });
+      assert.equal(run.status, 200, JSON.stringify(run.body));
+      const rows = (await json("analysis", "GET", `/cases/${id}/flow/run/${run.body.id}?limit=1000`)).body.rows, row = rows.filter((r: any) => r.from < 1500).sort((a: any, b: any) => b.from - a.from)[0];
+      assert.equal(row.f.n, row.from);
+      assert.equal((await json("analysis", "GET", `/cases/${id}/packets?limit=1&filter=${encodeURIComponent(row.filter)}`)).body.total, row.from);
+      const pin = await json("analysis", "POST", `/cases/${id}/pins`, { kind: "filter", filter: row.filter, title: "A record" });
+      assert.equal(pin.status, 200, JSON.stringify(pin.body));
+      assert.ok(!/wr\.out/.test(pin.body.proofs[0].proof.filter) && pin.body.proofs[0].proof.count === row.from);
+      assert.equal((await ask(`/api/cases/${id}/flow/run/${run.body.id}/file/..%2f..%2fstate`, as("analysis"))).status, 404);
+    });
+    await check("a capture can be opened directly, but never without a word about why", async () => {
+      const c = (await json("intake", "POST", "/cases", { name: "sample.pcap", quick: true })).body;
+      assert.equal((await json("intake", "POST", `/cases/${c.id}/expect`, { title: "x", file: "x", authority: {} })).status, 400);
+      assert.equal((await json("review", "DELETE", `/cases/${c.id}`)).status, 403);
+      assert.equal((await json("intake", "DELETE", `/cases/${c.id}`)).status, 200);
+      assert.equal((await json("intake", "DELETE", `/cases/${id}`)).status, 400);
+    });
   } finally { child.kill(); }
 }

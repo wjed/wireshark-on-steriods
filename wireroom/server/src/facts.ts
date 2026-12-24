@@ -20,9 +20,13 @@ const first = (c: string) => `CASE WHEN contains(${c}, ${S}) THEN split_part(${c
 /** Where the decoder's text mentions another packet by its number inside the part. */
 export const LOCAL_REF = "([Rr]eassembled in #?|\\((?:request|reply|Call|Reply) [Ii]n |Dup ACK |Retrans |\\[req: #|Original Packet |\\[response to )(\\d+)";
 
+/** The same in the notes of the expert. */
+export const EXPERT_REF = "(in frame |\\(id=)(\\d+)";
+
 export class Facts {
   /** True when the stored facts came from an older version and have to be worked out again. */
   outdated = false;
+  zeekOutdated = false;
   private constructor(private instance: DuckDBInstance, private pool: DuckDBConnection[], readonly file: string) {}
 
   static async open(file: string) {
@@ -79,7 +83,10 @@ export class Facts {
     // Values beyond the first, for the few packets where one field appears more than once.
     await this.run(`CREATE TABLE IF NOT EXISTS more (id BIGINT, field VARCHAR, value VARCHAR)`);
     // What Zeek and the pipeline make out of the packets.
-    await this.run(`CREATE TABLE IF NOT EXISTS zeek (id BIGINT, item INTEGER, part SMALLINT, log VARCHAR, ts BIGINT, uid VARCHAR, conv INTEGER, num INTEGER, json VARCHAR)`);
+    // w0 and w1: first and last packet of the connection a line belongs to. One conversation can hold several of Zeek's.
+    const zeek = (await this.rows<{ column_name: string }>(`SELECT column_name FROM information_schema.columns WHERE table_name='zeek'`)).map((r) => r.column_name);
+    if (zeek.length && !zeek.includes("w1")) { this.zeekOutdated = true; await this.run(`DROP TABLE zeek`); }
+    await this.run(`CREATE TABLE IF NOT EXISTS zeek (id BIGINT, item INTEGER, part SMALLINT, log VARCHAR, ts BIGINT, uid VARCHAR, conv INTEGER, num INTEGER, w0 BIGINT, w1 BIGINT, json VARCHAR)`);
     await this.run(`CREATE TABLE IF NOT EXISTS flow_out (run VARCHAR, kind VARCHAR, n INTEGER, route VARCHAR, output VARCHAR, json VARCHAR)`);
     await this.run(`CREATE TABLE IF NOT EXISTS flow_ref (run VARCHAR, n INTEGER, src BIGINT)`);
     // The analysis fills this one. It has to exist before, because lists show host names.
@@ -133,7 +140,7 @@ export class Facts {
     }
     await this.run(`DROP TABLE ck`);
     for (const f of FIELDS) {
-      if (f.type === "flag" || f.field.endsWith(".stream")) continue;
+      if (f.type === "flag" || f.field.endsWith(".stream") || f.field.startsWith("_ws.expert")) continue;
       await this.run(`INSERT INTO more SELECT ${item}::BIGINT*4294967296 + i.num, '${f.field}', unnest(string_split(r.${f.column}, ${S}))
         FROM (SELECT part, seq, ${f.column} FROM ${raw} WHERE contains(${f.column}, ${S})) r JOIN ${idx} i ON r.part=i.part AND r.seq=i.seq`);
     }
@@ -143,6 +150,10 @@ export class Facts {
     await this.run(`UPDATE packets SET col_info = replace(col_info, m.said, m.kind || m.num) FROM (
       SELECT x.id, x.said, x.kind, t.num FROM (SELECT id, part, regexp_extract(col_info, ${R}, 0) said, regexp_extract(col_info, ${R}, 1) kind, TRY_CAST(regexp_extract(col_info, ${R}, 2) AS INTEGER) seq
         FROM packets WHERE item=${item} AND regexp_matches(col_info, ${R}) AND NOT contains(COALESCE(http_request_uri,'') || COALESCE(dns_qry_name,'') || COALESCE(ftp_request_arg,''), regexp_extract(col_info, ${R}, 0))) x
+      JOIN ${idx} t ON t.part=x.part AND t.seq=x.seq) m WHERE packets.id=m.id`);
+    const E = quote(EXPERT_REF);
+    await this.run(`UPDATE packets SET expert = replace(expert, m.said, m.kind || m.num) FROM (
+      SELECT x.id, x.said, x.kind, t.num FROM (SELECT id, part, regexp_extract(expert, ${E}, 0) said, regexp_extract(expert, ${E}, 1) kind, TRY_CAST(regexp_extract(expert, ${E}, 2) AS INTEGER) seq FROM packets WHERE item=${item} AND regexp_matches(expert, ${E})) x
       JOIN ${idx} t ON t.part=x.part AND t.seq=x.seq) m WHERE packets.id=m.id`);
     await this.run(`DROP TABLE ${raw}`);
     await this.run(`DROP TABLE ${idx}`);

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { CaseError, type Case, type Role } from "./case.ts";
+import { discard } from "./engine.ts";
 import { quote } from "./facts.ts";
 import { FIELDS } from "./fields.ts";
 import { FUNCTIONS } from "./expr.ts";
@@ -76,7 +77,7 @@ export async function preview(c: Case, raw: any, route: string, want: number, mo
     await c.facts.run(copy(spread ? `SELECT * EXCLUDE (__k) FROM (SELECT *, row_number() OVER (ORDER BY ${q.order}) - 1 __k FROM (${q.sql})) WHERE __k % ${Math.max(1, Math.floor(total / Math.min(room, want * 20)))} = 0 ORDER BY ${q.order}` : `SELECT * FROM (${q.sql}) ORDER BY ${q.order} LIMIT ${room}`, rows));
     const r = await start(c, { mode: "preview", flow, kind: flow.source.kind, rows, total, letters: c.items.map((i) => i.letter), route, want: Math.max(1, Math.min(1000, want)), ...(await setting(c)) }, 10_000);
     return { ...r, total, ms: Math.round(performance.now() - t) };
-  } finally { fs.rmSync(rows, { force: true }); }
+  } finally { discard(rows); }
 }
 
 let running = false;
@@ -98,15 +99,15 @@ export async function runFlow(c: Case, raw: any, role: Role) {
       await c.facts.run(`INSERT INTO flow_out SELECT ${quote(id)}, ${quote(flow.source.kind)}, n, route, output, json FROM read_json(${f("records.tmp")}, format='newline_delimited', maximum_object_size=67108864, columns={'n':'INTEGER','route':'VARCHAR','output':'VARCHAR','json':'VARCHAR'})`);
       await c.facts.run(`INSERT INTO flow_ref SELECT ${quote(id)}, n, src FROM read_csv(${f("links.tmp")}, header=false, auto_detect=false, columns={'n':'INTEGER','src':'BIGINT'})`);
     }
-    for (const x of ["source.tmp", "records.tmp", "links.tmp"]) fs.rmSync(path.join(dir, x), { force: true });
+    for (const x of ["source.tmp", "records.tmp", "links.tmp"]) discard(path.join(dir, x));
     const run = { id, flow, at: new Date().toISOString(), role, person: c.custody.person, total, ...r, wall: (performance.now() - t) / 1000, files: r.outputs.filter((o: any) => flow.outputs.find((x) => x.id === o.id)!.type !== "discard").map((o: any) => { const name = fs.readdirSync(dir).find((n) => n.startsWith(`${o.id}.`))!; return { output: o.id, name, sha256: crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, name))).digest("hex") }; }) };
     c.put("flowrun", id, run);
     // The last five runs stay. Older ones can be made again from the saved flow.
     const all = c.all("flowrun").sort((a, b) => (a.id < b.id ? 1 : -1));
-    for (const old of all.slice(5)) { c.remove("flowrun", old.id); for (const tb of ["flow_out", "flow_ref"]) await c.facts.run(`DELETE FROM ${tb} WHERE run=${quote(old.id)}`); fs.rmSync(path.join(c.dir, "derived", "flows", old.id), { recursive: true, force: true }); }
+    for (const old of all.slice(5)) { c.remove("flowrun", old.id); for (const tb of ["flow_out", "flow_ref"]) await c.facts.run(`DELETE FROM ${tb} WHERE run=${quote(old.id)}`); discard(path.join(c.dir, "derived", "flows", old.id)); }
     c.custody.add(role, "Pipeline run", "", { flow: flow.name, source: flow.source.kind, filter: flow.source.filter, recordsIn: r.in, recordsOut: r.records, files: run.files.map((x: any) => ({ name: x.name, sha256: x.sha256 })) });
     return run;
-  } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; } finally { running = false; }
+  } catch (e) { discard(dir); throw e; } finally { running = false; }
 }
 export async function runRecords(c: Case, id: string, output: string, offset: number, limit: number) {
   const run = c.get("flowrun", id);

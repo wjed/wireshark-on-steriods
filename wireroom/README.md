@@ -1,6 +1,6 @@
 # WIREROOM
 
-One app that takes a case team's raw network captures and carries them to a finished explanation in which every statement leads back to the packets that prove it.
+Wireshark, and what comes after it. The window works like Wireshark, with its menus, keys and colors, over all captures of a case at once. From there the packets go through Zeek and through a pipeline that reshapes the records, and every step shows what went in, what came out and what changed. At the end stands an explanation in which every statement leads back to the packets that prove it.
 
 **Demonstration software. Not affiliated with or endorsed by any government agency. Synthetic data.** Built on the Wireshark engine. Not affiliated with the Wireshark Foundation.
 
@@ -21,7 +21,10 @@ The demonstration script is in [docs/DEMO.md](docs/DEMO.md).
 | **Authority lock** | Packets outside the authorized dates are sealed. If only addressing may be read, content is removed before decoding. If an order covers certain devices, everyone else's content stays hidden. The rules are in [policy/authority-rules.json](policy/authority-rules.json). They are demonstration rules, not legal advice |
 | **What happened** | The few events that matter, in time order, each with its proof |
 | **Overview** | Charts that build themselves. Every bar is a filter |
-| **Explore** | All captures of a case in one list, Wireshark display filters, decoded tree with bytes, streams, export to Wireshark, CSV and Splunk |
+| **Packets** | Wireshark's window over the whole case: packet list, details and bytes, display filters with completion, right-click menus, follow stream, coloring rules, any field as a column, Statistics, I/O graphs, stream graphs, expert information. Drop any capture on it to open it |
+| **Zeek logs** | The real Zeek reads the released packets. Every line of every log opens the packets it came from, and shows which packet field each value stands for |
+| **Pipeline** | Records go through routes and steps: rename, mask, drop, sample, sum up, look up. Before and after for every step, on real records. Whole runs write JSON, CSV, Splunk or Elastic files on this PC. This is WIREROOM's own engine. It is not Cribl and is not made by Cribl |
+| **Trace** | One conversation through all stages side by side: bytes, packets, Zeek's lines, the record that leaves the pipeline |
 | **Alerts** | Each says what it saw, what its limit was, and which innocent explanation could fit |
 | **Link graph** | Devices, servers, accounts and files across all captures, with a replay |
 | **Who and what** | A page for each device, address, name, account and file, and evidence for and against two devices being the same |
@@ -36,11 +39,14 @@ captures -> intake     hash, copy, custody log
 
 questions, charts, graph, detectors  <- DuckDB
 packet detail, streams, files        <- sharkd, on a small slice cut for that click
+
+parts -> Zeek, one per part -> log lines, each tied to its conversation and packet
+packets, conversations or Zeek lines -> pipeline -> files, each record tied to what it was made of
 ```
 
 The splitter is the only code that reads an evidence file after it has been stored, apart from hashing. Everything else works on the parts it writes. That is why nothing sealed or removed can be reached from a screen, the service or an export.
 
-WIREROOM adds a few filter fields of its own: `wr.item` (evidence item), `wr.conv` (conversation), `wr.addr`, `wr.src`, `wr.dst` (shown address), `wr.proto` (protocol column) and `wr.app` (protocol of the whole conversation). `frame.number`, `tcp.stream` and `udp.stream` are the numbers Wireshark gives for the original file.
+WIREROOM adds a few filter fields of its own: `wr.item` (evidence item), `wr.conv` (conversation), `wr.addr`, `wr.src`, `wr.dst` (shown address), `wr.proto` (protocol column) `wr.app` (protocol of the whole conversation), `wr.line` (the packets behind one line of Zeek), `wr.expert` (one expert message) and `wr.out` (the packets behind one record of a pipeline run). `frame.number`, `tcp.stream` and `udp.stream` are the numbers Wireshark gives for the original file.
 
 Evidence and results are in `wireroom-data`, next to the repository folder. Everything under a case's `derived` folder can be deleted and rebuilt.
 
@@ -51,10 +57,16 @@ node tools/build.mjs
 node dist/tests.mjs unit     seconds
 node dist/tests.mjs case     a small case end to end: filters by both routes, sealing, tampering, the service
 node dist/tests.mjs full     both finished demonstration cases against their truth files, and the speed limits
+node dist/tests.mjs native <case>      coloring, hierarchy, conversations, endpoints and expert notes against tshark
+node dist/tests.mjs transform <case>   Zeek against Wireshark, the lock, and every pipeline
 node dist/tests.mjs split    split against unsplit on Wireshark's own samples
 ```
 
 What splitting changes is in [docs/SPLIT.md](docs/SPLIT.md). Changes to Wireshark's own files are in [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md).
+
+## Zeek
+
+Zeek is optional and not part of this repository. Without it the Zeek screen is not there, and pipelines work on packets and conversations. How to build it on Windows is in [docs/ZEEK.md](docs/ZEEK.md).
 
 ## The optional local model
 
@@ -88,6 +100,8 @@ This is a demonstration. Before anyone uses something like it on real evidence, 
 - The confidence in a device match is a rule of thumb, not a probability. Both sides of the evidence are always shown.
 - Names given by devices and servers can be wrong or faked. The app shows where each name came from.
 - Encrypted content is readable only with keys that came with the evidence. There is no password cracking and no live capture.
+- The Statistics menu has the parts of Wireshark's that this kind of work uses, not all of them. "Open Displayed Packets in Wireshark" hands the packets over for the rest.
+- One Zeek runs for each part of a capture, so scripts that compare many hosts see only one part at a time.
 - Hardware address vendors, locations and reputations are not looked up, because the app has no network.
 
 ## License

@@ -21,6 +21,10 @@ export async function transformTests(c: Case) {
       const r = await one(`WITH z AS (SELECT conv, sum(json_extract(json,'$.orig_pkts')::INTEGER + json_extract(json,'$.resp_pkts')::INTEGER)::INTEGER k FROM zeek WHERE log='conn' GROUP BY 1) SELECT count(*)::INTEGER n, count(*) FILTER (k = v.packets)::INTEGER same FROM z JOIN convs v USING (conv)`);
       assert.ok(r.n > 500 && r.same / r.n > .995, `${r.same} of ${r.n} the same`);
     });
+    await check("the packets behind a line are exactly the ones Zeek counted, also when one conversation holds several connections", async () => {
+      const many = (await c.facts.rows<{ id: number }>(`SELECT id FROM zeek WHERE log='conn' AND conv IN (SELECT conv FROM zeek WHERE log='conn' GROUP BY 1 HAVING count(*) > 1) ORDER BY hash(id) LIMIT 12`)).map((x) => x.id);
+      for (const id of [...many, ...(await zeekLines(c, "conn", "", "", 5, 5)).rows.map((x) => x.id)]) { const d = await zeekLine(c, id), f = Object.fromEntries(d.fields.map((x) => [x.key, x])); assert.equal((await packetList(c, d.filter, 0, 1)).total, Number(f.orig_pkts.value) + Number(f.resp_pkts.value), d.filter); assert.equal(d.packets.n, Number(f.orig_pkts.value) + Number(f.resp_pkts.value)); }
+    });
     await check("no conversation over TCP or UDP is missing in conn.log", async () => { const missing = await n(`SELECT count(*) FROM convs v WHERE proto IN ('tcp','udp') AND NOT EXISTS (SELECT 1 FROM zeek z WHERE z.log='conn' AND z.conv=v.conv)`), all = await n(`SELECT count(*) FROM convs WHERE proto IN ('tcp','udp')`); assert.ok(missing / all < .002, `${missing} of ${all}`); });
     await check("web requests and DNS names are the same for both engines", async () => {
       const web = await one(`SELECT (SELECT count(*) FROM zeek WHERE log='http' AND json_extract_string(json,'$.method') IS NOT NULL)::INTEGER z, (SELECT count(*) FROM packets WHERE http_request_method IS NOT NULL)::INTEGER w`);
@@ -34,7 +38,9 @@ export async function transformTests(c: Case) {
         const end = BigInt(Date.parse(i.authority.end)) * 1_000_000n;
         if (!i.unsealed) assert.equal(await n(`SELECT count(*) FROM zeek WHERE item=${i.id} AND ts >= ${end}`), 0, `item ${i.letter} has lines after the order's end`);
       }
-      assert.equal(await n(`SELECT count(*) FROM zeek z JOIN convs v USING (conv) WHERE v.flag > 0 AND z.log NOT IN ('conn','weird')`), 0, "content of a hidden conversation");
+      // A broadcast can hold packets of covered and of other devices. Zeek may only speak about the first kind.
+      assert.equal(await n(`SELECT count(*) FROM zeek z JOIN packets p ON p.item=z.item AND p.num=z.num WHERE p.flag > 0 AND z.log NOT IN ('conn','weird')`), 0, "a line made from a packet whose content is hidden");
+      assert.equal(await n(`SELECT count(*) FROM zeek z JOIN (SELECT conv FROM packets GROUP BY 1 HAVING min(flag) > 0) h USING (conv) WHERE z.log NOT IN ('conn','weird')`), 0, "content of a conversation that is hidden altogether");
     });
     await check("a line says which packet made it, and every log opens", async () => {
       const r = zeekRun(c)!;

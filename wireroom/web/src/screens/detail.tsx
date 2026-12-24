@@ -10,23 +10,26 @@ export interface N { l: string; h?: [number, number]; i?: [number, number]; f?: 
 export interface Subject { from: "list" | "tree"; filter: string; field: string; value: string; text: string; bytes?: Uint8Array }
 
 const kept = new Set<string>();        // what stays open from packet to packet
-export function Detail({ d, title, error, docked, bytes: showBytes, treeWidth, onTreeWidth, onSubject, onMenu, onJump, reload }: { d: any; title: string; error: string; docked?: boolean; bytes: boolean; treeWidth: number; onTreeWidth: (w: number) => void; onSubject?: (s: Subject | null) => void; onMenu?: (e: React.MouseEvent) => void; onJump: (num: number) => void; reload?: () => Promise<void> }) {
+let field = "";                         // the field that was selected last, also after the list was filtered
+export function Detail({ d, title, error, docked, bytes: showBytes, treeWidth, onTreeWidth, onSubject, onMenu, onJump, reload }: { d: any; title: string; error: string; docked?: boolean; bytes: boolean; treeWidth: number; onTreeWidth: (w: number) => void; onSubject?: (s: Subject | null, again?: boolean) => void; onMenu?: (e: React.MouseEvent) => void; onJump: (num: number) => void; reload?: () => Promise<void> }) {
   const [open, setOpen] = useState<Set<string>>(new Set()), [sel, setSel] = useState<{ path: string; node: N } | null>(null), [src, setSrc] = useState(0), hex = useRef<HTMLDivElement>(null), tree = useRef<HTMLDivElement>(null), box = useRef<HTMLDivElement>(null);
   const name = (n: N) => n.fn ?? n.l.split(":")[0];
   const flat = useMemo(() => { const out: { path: string; node: N; depth: number }[] = []; const walk = (ns: N[], depth: number, base: string) => ns.forEach((n, i) => { const path = `${base}/${i}`; out.push({ path, node: n, depth }); if (n.n) walk(n.n, depth + 1, path); }); walk(d?.tree ?? [], 0, ""); return out; }, [d]);
   const sources = useMemo(() => [{ name: "Frame", bytes: d?.bytes ?? "" }, ...(d?.sources ?? [])].map((s: any) => ({ name: s.name, data: Uint8Array.from(atob(s.bytes ?? ""), (c) => c.charCodeAt(0)) })), [d]);
   useEffect(() => {
     setOpen(new Set(flat.filter((x) => x.node.n && kept.has(name(x.node))).map((x) => x.path)));
-    const again = sel?.node.fn && flat.find((x) => x.node.fn === sel.node.fn);          // the same field in the next packet stays selected
-    if (again) pick(again.path, again.node); else { setSel(null); setSrc(0); onSubject?.(null); }
+    if (!flat.length) return;
+    const again = field && flat.find((x) => x.node.fn === field);          // the same field in the next packet stays selected
+    if (again) pick(again.path, again.node, true); else { setSel(null); setSrc(0); onSubject?.(null, true); }
   }, [flat]);
   const toggle = (path: string, node: N, want?: boolean) => setOpen((o) => { const s = new Set(o), k = name(node); if (want ?? !s.has(path)) { s.add(path); kept.add(k); } else { s.delete(path); kept.delete(k); } return s; });
   const bytes = sources[src]?.data ?? new Uint8Array(), limit = 24000, range = sel?.node.h && (sel.node.ds ?? 0) === src ? [sel.node.h[0], sel.node.h[0] + sel.node.h[1]] : [-1, -1];
-  const pick = (path: string, node: N) => {
+  const pick = (path: string, node: N, again = false) => {
     setSel({ path, node });
+    if (!again) field = node.fn ?? "";
     if (node.h) setSrc(node.ds ?? 0);
     const b = node.h ? sources[node.ds ?? 0]?.data.slice(node.h[0], node.h[0] + node.h[1]) : undefined, colon = node.l.indexOf(": ");
-    onSubject?.({ from: "tree", filter: node.f ?? "", field: node.fn ?? "", value: node.v ?? (colon > 0 ? node.l.slice(colon + 2) : node.l), text: node.l, bytes: b });
+    onSubject?.({ from: "tree", filter: node.f ?? "", field: node.fn ?? "", value: node.v ?? (colon > 0 ? node.l.slice(colon + 2) : node.l), text: node.l, bytes: b }, again);
   };
   const atByte = (o: number) => { let best: (typeof flat)[0] | null = null; for (const x of flat) if ((x.node.ds ?? 0) === src && x.node.h && x.node.h[1] > 0 && o >= x.node.h[0] && o < x.node.h[0] + x.node.h[1] && (!best || x.node.h[1] <= best.node.h![1])) best = x; if (!best) return; const p = best.path.split("/").slice(1), s = new Set(open); for (let i = 1; i < p.length; i++) s.add("/" + p.slice(0, i).join("/")); setOpen(s); pick(best.path, best.node); setTimeout(() => tree.current?.querySelector(".tnode.sel")?.scrollIntoView({ block: "nearest" }), 0); };
   useEffect(() => { hex.current?.querySelector("i.on")?.scrollIntoView({ block: "nearest" }); }, [sel, src]);
@@ -42,9 +45,9 @@ export function Detail({ d, title, error, docked, bytes: showBytes, treeWidth, o
     else if (k === "Enter" && sel) { if (sel.node.jump) onJump(sel.node.jump); else if (sel.node.n) toggle(sel.path, sel.node); } else return;
     e.preventDefault(); e.stopPropagation();
   };
-  const none = { off: !d, why: "Select a packet first" }, field = { off: !sel, why: "Select a field in the packet details first" };
+  const none = { off: !d, why: "Select a packet first" }, noField = { off: !sel, why: "Select a field in the packet details first" };
   if (docked) useCommands({
-    "view.expand": { run: () => all(true), ...none }, "view.collapse": { run: () => all(false), ...none }, "view.expandsub": { run: () => sel && all(true, sel.path), ...field }, "view.collapsesub": { run: () => sel && all(false, sel.path), ...field },
+    "view.expand": { run: () => all(true), ...none }, "view.collapse": { run: () => all(false), ...none }, "view.expandsub": { run: () => sel && all(true, sel.path), ...noField }, "view.collapsesub": { run: () => sel && all(false, sel.path), ...noField },
     "go.linked": { run: () => sel?.node.jump && onJump(sel.node.jump), off: !sel?.node.jump, why: "Select a field that points to another packet" },
     "file.bytes": { run: () => { const n = sel?.node; if (!n?.h) return; const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([sources[n.ds ?? 0].data.slice(n.h[0], n.h[0] + n.h[1])])); a.download = `${n.fn ?? "bytes"}.bin`; a.click(); }, off: !sel?.node.h?.[1], why: "Select a field in the packet details first" },
   });

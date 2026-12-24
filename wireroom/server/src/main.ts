@@ -146,7 +146,7 @@ on("GET", "/cases/:id/custody", async (x) => { const c = await openCase(x.p[0]);
 on("POST", "/cases/:id/verify", async (x) => (await openCase(x.p[0])).verifyEvidence(x.role, undefined));
 on("POST", "/cases/:id/check-again", async (x) => checkAgain(await openCase(x.p[0]), x.role));
 
-const OWN_FIELDS = [["wr.item", "WIREROOM: evidence item"], ["wr.conv", "WIREROOM: conversation number"], ["wr.addr", "WIREROOM: any address of the packet"], ["wr.src", "WIREROOM: source address"], ["wr.dst", "WIREROOM: destination address"], ["wr.proto", "WIREROOM: text of the Protocol column"], ["wr.app", "WIREROOM: protocol of the whole conversation"], ["wr.expert", "WIREROOM: one expert message, word for word"], ["frame.coloring_rule.name", "Coloring rule"]].map(([f, n]) => ({ f, n, t: 0 }));
+const OWN_FIELDS = [["wr.item", "WIREROOM: evidence item"], ["wr.conv", "WIREROOM: conversation number"], ["wr.addr", "WIREROOM: any address of the packet"], ["wr.src", "WIREROOM: source address"], ["wr.dst", "WIREROOM: destination address"], ["wr.proto", "WIREROOM: text of the Protocol column"], ["wr.app", "WIREROOM: protocol of the whole conversation"], ["wr.line", "WIREROOM: packets behind one line of Zeek"], ["wr.expert", "WIREROOM: one expert message, word for word"], ["frame.coloring_rule.name", "Coloring rule"]].map(([f, n]) => ({ f, n, t: 0 }));
 const sortOf = (x: Ctx) => ({ by: q(x, "sort") || "time", down: q(x, "down") === "1" });
 const q = (x: Ctx, name: string) => x.url.searchParams.get(name) ?? "";
 const int = (x: Ctx, name: string, fallback: number, max: number) => { const n = parseInt(q(x, name), 10); return Number.isFinite(n) ? Math.max(0, Math.min(max, n)) : fallback; };
@@ -209,6 +209,15 @@ on("POST", "/cases/:id/export", async (x) => {
   return file(x, fs.readFileSync(out), "application/octet-stream", path.basename(out));
 });
 
+/** Pipeline runs are cleared and conversations are counted anew at times. A pin names the packets themselves instead. */
+async function lasting(c: Case, filter: string) {
+  if (!/\bwr\.(out|conv|line)\b/.test(filter)) return filter;
+  const ids = await c.facts.numbers(`SELECT id FROM packets WHERE ${(await c.where(filter)).sql} ORDER BY id LIMIT 2001`);
+  if (ids.length > 2000) { if (/\bwr\.out\b/.test(filter)) throw new CaseError("More than 2,000 packets are behind this record. Pin a smaller part, or use a filter on addresses and time."); return filter; }
+  const by = new Map<string, number[]>();
+  for (const i of ids) { const { item, num } = c.describeId(i); by.set(item, [...(by.get(item) ?? []), num]); }
+  return [...by].map(([i, n]) => `(wr.item == "${i}" && frame.number in {${n.join(", ")}})`).join(" || ") || filter;
+}
 on("POST", "/cases/:id/pins", async (x) => {
   need(x.role, ["analysis", "review"], "pin findings");
   const c = await openCase(x.p[0]), b = await x.body(), a = c.analysis;
@@ -217,7 +226,7 @@ on("POST", "/cases/:id/pins", async (x) => {
   else if (b.kind === "alert") { const e = a?.alerts.find((v) => v.id === b.ref); if (!e) throw new CaseError("That alert is gone. Reload the page."); pin.title ||= e.title; pin.sentence = e.sentence; pin.proofs = [{ label: e.title, proof: e.proof }]; }
   else if (b.kind === "draft") { const d = c.get("draft", str(b.ref, 60)); if (!d) throw new CaseError("That draft is gone."); pin.title ||= d.title; pin.sentence = d.claims.filter((v: any) => v.ok).map((v: any) => v.text).join(" "); pin.ai = true; pin.proofs = d.claims.filter((v: any) => v.ok).map((v: any) => ({ label: v.text.slice(0, 90), proof: v.proof })); }
   else if (["packet", "filter", "graph", "chart"].includes(b.kind)) {
-    const proof = await prove(c, str(b.filter, 20000));
+    const proof = await prove(c, await lasting(c, str(b.filter, 20000)));
     if (!proof.count) throw new CaseError("Nothing in the evidence matches this, so it cannot be pinned.");
     pin.proofs = [{ label: str(b.label, 200) || "Pinned view", proof }];
     pin.sentence = str(b.sentence, 1000) || `${proof.count.toLocaleString("en-US")} packets match: ${proof.filter || "all packets"}.`;
@@ -324,7 +333,12 @@ server.on("error", (e: NodeJS.ErrnoException) => { console.error(e.code === "EAD
 server.listen(PORT, "127.0.0.1", () => {
   console.log(`${brand.name} is running at http://127.0.0.1:${PORT}\nClose this window to stop it.`);
   sharkd.warm();
-  if (process.argv.includes("--open")) spawnSync("cmd", ["/c", "start", "", `http://127.0.0.1:${PORT}/`], { windowsHide: true });
+  if (process.argv.includes("--open")) {
+    // A window of its own, without the browser's bars. Only there do Ctrl+N, Ctrl+T and Ctrl+W reach the page.
+    const edge = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles].map((d) => path.join(d ?? "", "Microsoft", "Edge", "Application", "msedge.exe")).find((f) => fs.existsSync(f));
+    if (edge) spawn(edge, [`--app=http://127.0.0.1:${PORT}/`, "--window-size=1600,1000"], { detached: true, stdio: "ignore" }).unref();
+    else spawnSync("cmd", ["/c", "start", "", `http://127.0.0.1:${PORT}/`], { windowsHide: true });
+  }
 });
 const quit = () => { ai.stop(); stopEngines(); process.exit(0); };
 process.on("SIGINT", quit);

@@ -7,7 +7,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { CORES, ROOT } from "../server/src/config.ts";
 import { decodePart, inParallel, stopEngines } from "../server/src/engine.ts";
-import { LOCAL_REF } from "../server/src/facts.ts";
+import { LOCAL_REF, EXPERT_REF } from "../server/src/facts.ts";
 import { FIELDS } from "../server/src/fields.ts";
 import { detectFormat } from "../server/src/pcap.ts";
 import { split, type SplitResult } from "../server/src/splitter.ts";
@@ -53,7 +53,7 @@ export async function splitTest(shard = "1/1", limit = 1e9) {
     const w = rows(whole), byPart = new Map(j.r.parts.map((p) => [+p.file.slice(5, 7), rows(path.join(j.out, `${p.file}.tsv`))]));
     const original = new Map<string, number>();
     for (const line of fs.readFileSync(j.r.indexFile, "utf8").split("\n")) { const [num, part, seq] = line.split(",").map(Number); original.set(`${part}/${seq}`, num); }
-    const info = FIELDS.findIndex((f) => f.field === "_ws.col.info");
+    const info = FIELDS.findIndex((f) => f.field === "_ws.col.info"), expert = FIELDS.findIndex((f) => f.field === "_ws.expert.message");
     // Stream numbers are counted again in order of appearance. That has to give Wireshark's own numbers.
     // One conversation can appear directly and also inside a tunnel between two other hosts. Then it is in two parts
     // and gets two numbers. That is the only reason accepted for a different number, and it is checked here.
@@ -74,6 +74,7 @@ for (const line of fs.readFileSync(j.r.indexFile, "utf8").split("\n")) { const [
       packets++;
       // The app's loader puts original packet numbers into such text. Do the same here.
       if (y[info]) y[info] = y[info].replace(new RegExp(LOCAL_REF, "g"), (all, kind, n2) => { const o = original.get(`${part}/${n2}`); return o ? kind + o : all; });
+      if (y[expert]) y[expert] = y[expert].replace(new RegExp(EXPERT_REF, "g"), (all, kind, n2) => { const o = original.get(`${part}/${n2}`); return o ? kind + o : all; });
       let hit = false;
       FIELDS.forEach((f, i) => { if ((x[i] ?? "") !== (y[i] ?? "")) { fields[f.field] = (fields[f.field] ?? 0) + 1; hit = true; if (!example) example = `packet ${num} ${f.field}: "${(x[i] ?? "").slice(0, 70)}" | "${(y[i] ?? "").slice(0, 70)}"`; } });
       if (hit) bad++;

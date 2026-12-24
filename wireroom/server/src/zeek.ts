@@ -10,7 +10,7 @@ import readline from "node:readline";
 import { hostNames } from "./analysis.ts";
 import { CaseError, type Case, type Role } from "./case.ts";
 import { CORES, ROOT } from "./config.ts";
-import { inParallel } from "./engine.ts";
+import { discard, inParallel } from "./engine.ts";
 import { quote } from "./facts.ts";
 
 const exe = process.platform === "win32" ? "zeek.exe" : "zeek";
@@ -59,8 +59,7 @@ function one(part: string, dir: string): Promise<string> {
 
 const tsv = (v: unknown) => (v === null || v === undefined ? "" : String(v).replace(/[\t\r\n]/g, " "));
 async function run(c: Case, role: Role) {
-  const b = busy.get(c.info.id)!, start = performance.now(), base = path.join(c.dir, "derived", "zeek"), push = () => c.emit("event", { type: "zeek", ...b });
-  fs.rmSync(base, { recursive: true, force: true });
+  const b = busy.get(c.info.id)!, start = performance.now(), base = path.join(c.dir, "derived", `zeek-${crypto.randomBytes(4).toString("hex")}`), push = () => c.emit("event", { type: "zeek", ...b });
   fs.mkdirSync(base, { recursive: true });
   const jobs = c.items.filter((i) => i.split).flatMap((i) => i.split!.parts.filter((p) => p.packets).map((p) => ({ i, p }))).sort((x, y) => y.p.packets - x.p.packets);
   b.total = jobs.length;
@@ -83,7 +82,7 @@ async function run(c: Case, role: Role) {
         if (!out.write([++id, i.id, Number(p.file.replace(/\D+/g, "")), log, Math.round(Number(r.ts) * 1e6) * 1000 || "", tsv(uid), tsv(r["id.orig_h"]), tsv(r["id.orig_p"]), tsv(r["id.resp_h"]), tsv(r["id.resp_p"]), tsv(r.proto), l.replace(/\t/g, " ")].join("\t") + "\n")) await new Promise((ok) => out.once("drain", ok));
       }
     }
-    fs.rmSync(dir, { recursive: true, force: true });
+    discard(dir);
     b.done++; b.packets += p.packets;
     push();
   });
@@ -92,17 +91,19 @@ async function run(c: Case, role: Role) {
   b.phase = "tie"; push();
   const f = c.facts, types = { id: "BIGINT", item: "INTEGER", part: "SMALLINT", log: "VARCHAR", ts: "BIGINT", uid: "VARCHAR", oh: "VARCHAR", op: "INTEGER", rh: "VARCHAR", rp: "INTEGER", proto: "VARCHAR", json: "VARCHAR" };
   await f.run(`CREATE OR REPLACE TABLE zl AS SELECT * FROM read_csv(${quote(file.replace(/\\/g, "/"))}, header=false, auto_detect=false, delim='\t', quote='', escape='', nullstr='', strict_mode=false, max_line_size=33554432, columns={${Object.entries(types).map(([k, t]) => `'${k}':'${t}'`).join(",")}})`);
-  fs.rmSync(base, { recursive: true, force: true });
+  discard(base);
   // A connection in Zeek is a conversation here when addresses, ports and protocol agree and the time falls inside.
+  // Several of them can share one conversation. Then each reaches to the beginning of the next. Zeek's duration
+  // cannot be used for that: it leaves out the last acknowledgment, although that packet is counted.
   // Every part was read alone, so Zeek's uid only counts together with item and part.
-  await f.run(`CREATE OR REPLACE TABLE zc AS SELECT item, part, uid, arg_max(conv, t0) conv FROM (
-      SELECT z.item, z.part, z.uid, c.conv, c.t0 FROM zl z JOIN convs c ON c.item=z.item AND z.ts BETWEEN c.t0-1000 AND c.t1+1000 AND ((c.a=z.oh AND c.b=z.rh) OR (c.a=z.rh AND c.b=z.oh))
+  await f.run(`CREATE OR REPLACE TABLE zc AS SELECT item, part, uid, conv, w0, CASE WHEN stream THEN COALESCE(lead(w0) OVER (PARTITION BY conv ORDER BY w0) - 1, 9223372036854775807) ELSE w1 END w1 FROM (SELECT item, part, uid, arg_max(conv, t0) conv, min(w0) w0, max(w1) w1, bool_or(z_proto IN ('tcp','udp')) stream FROM (
+      SELECT z.item, z.part, z.uid, z.proto z_proto, c.conv, c.t0, z.ts - 3000 w0, z.ts + CAST(round(COALESCE(TRY_CAST(regexp_extract(z.json, '"duration":([0-9.eE+-]+)', 1) AS DOUBLE), 0) * 1e6) AS BIGINT) * 1000 + 3000 w1 FROM zl z JOIN convs c ON c.item=z.item AND z.ts BETWEEN c.t0-1000 AND c.t1+1000 AND ((c.a=z.oh AND c.b=z.rh) OR (c.a=z.rh AND c.b=z.oh))
         AND (z.proto NOT IN ('tcp','udp') OR (c.proto=z.proto AND ((c.a=z.oh AND c.aport=z.op AND c.bport=z.rp) OR (c.a=z.rh AND c.aport=z.rp AND c.bport=z.op))))
-      WHERE z.log='conn') GROUP BY 1,2,3`);
-  await f.run(`CREATE OR REPLACE TABLE zk AS SELECT z.id, z.item, z.part, z.log, z.ts, z.uid, zc.conv, z.json FROM zl z LEFT JOIN zc USING (item, part, uid)`);
+      WHERE z.log='conn') GROUP BY 1,2,3)`);
+  await f.run(`CREATE OR REPLACE TABLE zk AS SELECT z.id, z.item, z.part, z.log, z.ts, z.uid, zc.conv, zc.w0, zc.w1, z.json FROM zl z LEFT JOIN zc USING (item, part, uid)`);
   // Zeek stamps a line with the time of the packet that caused it. That names the packet.
   await f.run(`DELETE FROM zeek`);
-  await f.run(`INSERT INTO zeek SELECT z.id, z.item, z.part, z.log, z.ts, z.uid, z.conv, n.num, z.json FROM zk z LEFT JOIN (SELECT z.id, min(p.num) num FROM zk z JOIN packets p ON p.conv=z.conv AND p.ts//1000 = z.ts//1000 GROUP BY 1) n USING (id) ORDER BY z.log, z.ts, z.id`);
+  await f.run(`INSERT INTO zeek SELECT z.id, z.item, z.part, z.log, z.ts, z.uid, z.conv, n.num, z.w0, z.w1, z.json FROM zk z LEFT JOIN (SELECT z.id, min(p.num) num FROM zk z JOIN packets p ON p.conv=z.conv AND p.ts//1000 = z.ts//1000 GROUP BY 1) n USING (id) ORDER BY z.log, z.ts, z.id`);
   for (const t of ["zl", "zc", "zk"]) await f.run(`DROP TABLE ${t}`);
   const tied = await f.one<{ a: number; b: number }>(`SELECT count(*) FILTER (uid IS NOT NULL)::INTEGER a, count(*) FILTER (conv IS NOT NULL)::INTEGER b FROM zeek`);
   const result: ZeekRun = { at: new Date().toISOString(), version: zeekVersion(), script: crypto.createHash("sha256").update(fs.readFileSync(SCRIPT)).digest("hex"), seconds: (performance.now() - start) / 1000, packets: b.packets, bytes: (await f.one<{ b: number }>(`SELECT sum(len)::BIGINT b FROM packets`)).b, lines: id, logBytes: [...sizes.values()].reduce((a, s) => a + s.bytes, 0), tieable: tied.a, tied: tied.b, logs: [...sizes].map(([log, s]) => ({ log, ...s })).sort((x, y) => Number(y.log === "conn") - Number(x.log === "conn") || y.n - x.n), notes: notes.slice(0, 20) };
@@ -125,7 +126,7 @@ export async function zeekLines(c: Case, log: string, filter: string, search: st
 /** Where a value in a log line can be seen in the packets. Only fields whose origin is certain are listed. */
 const FROM: Record<string, Record<string, [string, string]>> = {
   "*": { ts: ["Time of the packet that made Zeek write this line", ""], uid: ["Zeek's own name for this connection. It links the logs.", ""], "id.orig_h": ["Sender of the first packet", "ip.src"], "id.orig_p": ["Port of the sender", "tcp.srcport"], "id.resp_h": ["Receiver of the first packet", "ip.dst"], "id.resp_p": ["Port of the receiver", "tcp.dstport"] },
-  conn: { proto: ["Protocol number in the IP header", "ip.proto"], service: ["Recognized from the content, not from the port", ""], duration: ["Last packet minus first packet", ""], orig_bytes: ["Data sent by the side that began, from TCP sequence numbers or UDP lengths", "tcp.len"], resp_bytes: ["Data sent by the other side", "tcp.len"], conn_state: ["SF: opened and closed normally. S0: no answer. REJ: refused. RSTO, RSTR: reset by one side. OTH: no beginning seen", "tcp.flags"], history: ["One letter per kind of event: S SYN, H SYN+ACK, A ACK, D data, F FIN, R reset. Capital: the side that began", "tcp.flags"], orig_pkts: ["Packets from the side that began", ""], resp_pkts: ["Packets from the other side", ""], orig_ip_bytes: ["Total length fields of their IP headers added up", "ip.len"], resp_ip_bytes: ["Total length fields of their IP headers added up", "ip.len"], missed_bytes: ["Bytes missing in the capture, from gaps in the sequence numbers", "tcp.seq"], community_id: ["A hash of addresses, ports and protocol that other tools can work out too", ""], orig_l2_addr: ["Hardware address of the sender", "eth.src"], resp_l2_addr: ["Hardware address of the receiver", "eth.dst"] },
+  conn: { proto: ["Protocol number in the IP header", "ip.proto"], service: ["Recognized from the content, not from the port", ""], duration: ["From the first packet to the last one that did more than acknowledge", ""], orig_bytes: ["Data sent by the side that began, from TCP sequence numbers or UDP lengths", "tcp.len"], resp_bytes: ["Data sent by the other side", "tcp.len"], conn_state: ["SF: opened and closed normally. S0: no answer. REJ: refused. RSTO, RSTR: reset by one side. OTH: no beginning seen", "tcp.flags"], history: ["One letter per kind of event: S SYN, H SYN+ACK, A ACK, D data, F FIN, R reset. Capital: the side that began", "tcp.flags"], orig_pkts: ["Packets from the side that began", ""], resp_pkts: ["Packets from the other side", ""], orig_ip_bytes: ["Total length fields of their IP headers added up", "ip.len"], resp_ip_bytes: ["Total length fields of their IP headers added up", "ip.len"], missed_bytes: ["Bytes missing in the capture, from gaps in the sequence numbers", "tcp.seq"], community_id: ["A hash of addresses, ports and protocol that other tools can work out too", ""], orig_l2_addr: ["Hardware address of the sender", "eth.src"], resp_l2_addr: ["Hardware address of the receiver", "eth.dst"] },
   dns: { trans_id: ["Transaction number of question and answer", "dns.id"], query: ["The name that was asked for", "dns.qry.name"], qtype_name: ["Kind of record asked for", "dns.qry.type"], rcode_name: ["Result in the answer", "dns.flags.rcode"], answers: ["Records in the answer", "dns.resp.name"], rtt: ["Answer minus question", "dns.time"], TTLs: ["How long the answer may be kept", "dns.resp.ttl"] },
   http: { method: ["Method of the request", "http.request.method"], host: ["Host header", "http.host"], uri: ["Address asked for", "http.request.uri"], user_agent: ["User-Agent header", "http.user_agent"], status_code: ["Status of the answer", "http.response.code"], status_msg: ["Words of the answer", "http.response.phrase"], response_body_len: ["Length of the content that came back", "http.content_length"], request_body_len: ["Length of the content sent", "http.content_length"], referrer: ["Referer header", "http.referer"], resp_mime_types: ["Recognized from the first bytes of the content", ""], version: ["HTTP version", "http.request.version"] },
   ssl: { server_name: ["Name in the ClientHello", "tls.handshake.extensions_server_name"], version: ["Version both sides agreed on", "tls.handshake.version"], cipher: ["Cipher the server chose", "tls.handshake.ciphersuite"], curve: ["Key exchange group", "tls.handshake.extensions_key_share_group"], resumed: ["An earlier session was taken up again", ""], established: ["The handshake finished", ""] },
@@ -137,26 +138,24 @@ const FROM: Record<string, Record<string, [string, string]>> = {
 
 /** One line, field by field: where it comes from, and WIREROOM's own count where there is one. */
 export async function zeekLine(c: Case, id: number) {
-  const r = await c.facts.one(`SELECT id, item, part::INTEGER part, log, ts::VARCHAR ts, uid, conv, num, json FROM zeek WHERE id=${id}`);
+  const r = await c.facts.one(`SELECT id, item, part::INTEGER part, log, ts::VARCHAR ts, uid, conv, num, w0::VARCHAR w0, w1::VARCHAR w1, json FROM zeek WHERE id=${id}`);
   if (!r) throw new CaseError("There is no such line.", 404);
   const f = JSON.parse(r.json), letter = c.letterOf(r.item), names = await hostNames(c), udp = f.proto === "udp" || r.log === "dns" || r.log === "dhcp";
   const own: Record<string, any> = {};
   let packets: any = null;
   if (r.conv !== null) {
-    packets = await c.facts.one(`SELECT count(*)::INTEGER n, sum(len)::BIGINT bytes, (min(ts)/1e6)::DOUBLE t0, (max(ts)/1e6)::DOUBLE t1 FROM packets WHERE conv=${r.conv}`);
+    packets = await c.facts.one(`SELECT count(*)::INTEGER n, sum(len)::BIGINT bytes, (min(ts)/1e6)::DOUBLE t0, (max(ts)/1e6)::DOUBLE t1 FROM packets WHERE conv=${r.conv} AND ts BETWEEN ${r.w0} AND ${r.w1}`);
     if (r.log === "conn") {
       // The same packets, counted by the other engine.
-      const end = `${r.ts}::BIGINT + ${Math.round((Number(f.duration) || 0) * 1e6)}000::BIGINT + 1000`;
-      const s = await c.facts.one(`SELECT count(*) FILTER (src=${quote(f["id.orig_h"])})::INTEGER a, count(*) FILTER (src<>${quote(f["id.orig_h"])})::INTEGER b, sum(tcp_len) FILTER (src=${quote(f["id.orig_h"])} AND tcp_analysis_retransmission IS NULL)::BIGINT x, sum(tcp_len) FILTER (src<>${quote(f["id.orig_h"])} AND tcp_analysis_retransmission IS NULL)::BIGINT y, (max(ts)-min(ts))/1e9 d FROM packets WHERE conv=${r.conv} AND ts BETWEEN ${r.ts}::BIGINT - 1000 AND ${end}`);
+      const s = await c.facts.one(`SELECT count(*) FILTER (src=${quote(f["id.orig_h"])})::INTEGER a, count(*) FILTER (src<>${quote(f["id.orig_h"])})::INTEGER b, sum(tcp_len) FILTER (src=${quote(f["id.orig_h"])} AND tcp_analysis_retransmission IS NULL)::BIGINT x, sum(tcp_len) FILTER (src<>${quote(f["id.orig_h"])} AND tcp_analysis_retransmission IS NULL)::BIGINT y  FROM packets WHERE conv=${r.conv} AND ts BETWEEN ${r.w0} AND ${r.w1}`);
       own.orig_pkts = s.a; own.resp_pkts = s.b;
-      if (f.duration !== undefined) own.duration = s.d;
       if (f.proto === "tcp") { own.orig_bytes = s.x ?? 0; own.resp_bytes = s.y ?? 0; }
     }
   }
-  const agree = (k: string) => (k in own ? { value: k === "duration" ? Number(own[k].toFixed(6)) : own[k], same: k === "duration" ? Math.abs(own[k] - Number(f[k] ?? 0)) < 2e-6 : own[k] === (f[k] ?? 0) } : null);
+  const agree = (k: string) => (k in own ? { value: own[k], same: own[k] === (f[k] ?? 0) } : null);
   const others = r.uid ? await c.facts.rows(`SELECT id, log FROM zeek WHERE item=${r.item} AND part=${r.part} AND uid=${quote(r.uid)} AND id<>${id} ORDER BY ts, id LIMIT 60`) : [];
   return {
-    id, item: letter, log: r.log, conv: r.conv, num: r.num, json: r.json, size: Buffer.byteLength(r.json), packets, others,
+    id, filter: r.conv !== null ? `wr.line == ${id}` : "", item: letter, log: r.log, conv: r.conv, num: r.num, json: r.json, size: Buffer.byteLength(r.json), packets, others,
     client: f["id.orig_h"] ? names(r.item, f["id.orig_h"]) : "", server: f["id.resp_h"] ? names(r.item, f["id.resp_h"]) : "",
     fields: Object.entries(f).map(([k, v]) => { const m = FROM[r.log]?.[k] ?? FROM["*"][k], field = m?.[1] && udp ? m[1].replace("tcp.srcport", "udp.srcport").replace("tcp.dstport", "udp.dstport").replace("tcp.len", "udp.length") : m?.[1] ?? ""; return { key: k, value: v, what: m?.[0] ?? "", field, own: agree(k) }; }),
   };

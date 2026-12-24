@@ -4,49 +4,49 @@
  "packets": 1682095,
  "bytes": 1222888400,
  "old": {
-  "open": 11,
-  "filter": 14.1,
+  "open": 10.5,
+  "filter": 13.7,
   "filters": [
-   13.8,
+   13.5,
+   13.3,
+   16.7,
+   15,
    13.7,
-   17,
-   15.2,
-   14,
-   14.1,
-   15
+   13.7,
+   14.6
   ],
   "memoryGb": 2.7,
   "how": "sharkd, Wireshark's own engine without its window, loaded the whole file and ran each filter over it. The window adds a little to each time."
  },
  "now": {
-  "searchable": 36,
+  "searchable": 44.8,
   "steps": {
-   "receive": 6.974466799999995,
-   "split": 3.871822199999995,
-   "decode": 17.101530399999987,
-   "store": 8.002634900000004,
-   "searchable": 36.019,
-   "analyze": 2.6024286999999893
+   "receive": 8.03589989999999,
+   "split": 3.6553515999999946,
+   "decode": 23.16671029999999,
+   "store": 9.916499299999996,
+   "searchable": 44.846,
+   "analyze": 2.588971900000004
   },
-  "rare": 4.3,
+  "rare": 4.1,
   "rareFilters": [
-   4,
-   4.9,
+   4.1,
+   0,
    4.3
   ],
-  "filter": 0.016,
+  "filter": 0.021,
   "filters": [
-   0.014,
-   0.014,
-   0.02,
-   0.02,
    0.018,
-   0.016,
-   0.015
+   0.02,
+   0.028,
+   0.028,
+   0.025,
+   0.021,
+   0.021
   ],
-  "packet": 0.022,
-  "slowestPacket": 0.042,
-  "memoryGb": 2.4
+  "packet": 0.027,
+  "slowestPacket": 0.034,
+  "memoryGb": 2.6
  },
  "filters": [
   "dns",

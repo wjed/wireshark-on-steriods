@@ -10,26 +10,26 @@ Steps, in order. Each one ends with something that runs and a test that proves i
 
 | Step | What | Done when | State |
 |---|---|---|---|
-| A1 | More facts per packet: coloring rule, expert notes, TCP sequence, acknowledgment, window, round trip time. The engine works them out, not WIREROOM | Colors and expert counts equal tshark's on the demonstration case | next |
-| A2 | Wireshark's window: menu bar, toolbar, filter bar with completion, list, tree and bytes, status bar. Screens move from the side to tabs, so the list gets the full width | Every menu entry does something. Nothing is grayed out "for later" | |
-| A3 | Its habits: right-click menu, apply and prepare as filter, conversation filter, follow, mark, time reference, colorize conversation, find, go to, history, sort by column, field as column, time formats, name resolution, zoom | All keys from Wireshark's own menu file work, checked in a real window | |
-| A4 | File, Open: any capture straight from disk, without a delivery sheet. The authority question stays: "sample or own traffic" is an answer, silence is not | A sample capture is open and searchable in under 10 seconds | |
-| A5 | Statistics: file properties, protocol hierarchy, conversations, endpoints, packet lengths, I/O graph, flow graph, TCP stream graphs, DNS, HTTP, resolved addresses, expert information | Hierarchy, conversations and endpoints equal `tshark -z` on the same packets | |
-| B1 | Zeek itself, built from its official source, run on the parts behind the lock. Never a stand-in with Zeek's name | `zeek.exe -r` writes conn.log on this PC | building |
-| B2 | Every log line tied to its packets: item and part are known, then address, port and time | At least 99 % of conn.log lines find their packets, and the rest say so | |
-| B3 | Zeek screen: how many packets became how many lines, log by log. Click a line: the packets behind it, and which packet field each value came from | |  |
-| C1 | Pipeline engine: source, routes, functions, destinations. Expressions have a small language of their own, no JavaScript is run. Work happens in a separate thread with a time limit | Unit tests for every function | |
-| C2 | Pipeline editor: steps on the left, records on the right, before and after, added, changed, removed and dropped marked by color and sign, events and bytes per step, play through the steps | |  |
-| C3 | Whole run over all records, output to files on this PC, entry in the custody log, and the flow drawn from source to destination | Every output record leads back to its packets, also after grouping | |
-| D | Trace one conversation through everything: bytes, packets, Zeek lines, pipeline, output, side by side on one screen | |  |
-| E | Tests, a rehearsal in a real window, README and demo script, second opinion on every number shown | All tests pass, no page errors | |
+| A1 | More facts per packet: coloring rule, expert notes, TCP sequence, acknowledgment, window, round trip time. The engine works them out, not WIREROOM | Colors and expert counts equal tshark's on the demonstration case | done |
+| A2 | Wireshark's window: menu bar, toolbar, filter bar with completion, list, tree and bytes, status bar. Screens move from the side to tabs, so the list gets the full width | Every menu entry does something. Nothing is grayed out "for later" | done |
+| A3 | Its habits: right-click menu, apply and prepare as filter, conversation filter, follow, mark, time reference, colorize conversation, find, go to, history, sort by column, field as column, time formats, name resolution, zoom | All keys from Wireshark's own menu file work, checked in a real window | done |
+| A4 | File, Open: any capture straight from disk, without a delivery sheet. The authority question stays: "sample or own traffic" is an answer, silence is not | A sample capture is open and searchable in under 10 seconds | done, about 1 second for a small file |
+| A5 | Statistics: file properties, protocol hierarchy, conversations, endpoints, packet lengths, I/O graph, flow graph, TCP stream graphs, DNS, HTTP, resolved addresses, expert information | Hierarchy, conversations and endpoints equal `tshark -z` on the same packets | done |
+| B1 | Zeek itself, built from its official source, run on the parts behind the lock. Never a stand-in with Zeek's name | `zeek.exe -r` writes conn.log on this PC | done, Zeek 9.0.0, see docs/ZEEK.md |
+| B2 | Every log line tied to its packets: item and part are known, then address, port and time | At least 99 % of conn.log lines find their packets, and the rest say so | done, 100 % on both cases |
+| B3 | Zeek screen: how many packets became how many lines, log by log. Click a line: the packets behind it, and which packet field each value came from | | done |
+| C1 | Pipeline engine: source, routes, functions, destinations. Expressions have a small language of their own, no JavaScript is run. Work happens in a separate thread with a time limit | Unit tests for every function | done |
+| C2 | Pipeline editor: steps on the left, records on the right, before and after, added, changed, removed and dropped marked by color and sign, events and bytes per step, play through the steps | | done |
+| C3 | Whole run over all records, output to files on this PC, entry in the custody log, and the flow drawn from source to destination | Every output record leads back to its packets, also after grouping | done |
+| D | Trace one conversation through everything: bytes, packets, Zeek lines, pipeline, output, side by side on one screen | | done |
+| E | Tests, a rehearsal in a real window, README and demo script, second opinion on every number shown | All tests pass, no page errors | done |
 
 Rules for this round:
 
 - **Names.** Only output of the real Zeek is called Zeek. The pipeline borrows ideas that Cribl Stream made popular, but it is WIREROOM's own and says so. Cribl runs on Linux only and its free license sends usage data, so it cannot be part of this.
 - **The lock comes first.** Zeek and the pipeline read what the lock lets through, never the evidence file.
 - **Offline.** Destinations are files on this PC. Nothing is sent anywhere.
-- **If Zeek cannot be built here,** the Zeek screen is not shown, the pipeline works on packets and conversations, and the README says how to add Zeek.
+- **Without Zeek,** the Zeek screen is not shown, the pipeline works on packets and conversations, and the README says how to add Zeek.
 
 ## Round one
 
@@ -49,11 +49,23 @@ Last full rehearsal: December 23, 2026, evening, with the five files dropped ont
 
 ## Next after that
 
+- More of Wireshark's Statistics menu, in the order people miss it. RTP streams and service response times first.
+- A pipeline as a standing order: run it whenever an item is added.
+- Zeek scripts of a person's own, checked and hashed into the custody log.
+
 - Use the fork's own build as the engine once it has been released or validated, and then `values` instead of tshark text.
 - Try the detectors on real, labeled traffic. Both cases here come from one generator.
 - Let an order name accounts, not only devices.
 
 ## Decisions
+
+- **Colors and expert notes come from the engine,** one value per packet, stored with the facts. WIREROOM does not work out a coloring rule itself.
+- **Statistics are SQL over the whole case, checked against tshark.** The test compares hierarchy, conversations, endpoints, expert notes and colors.
+- **The packet list stays loaded behind the other tabs,** so that coming back finds everything as it was.
+- **Zeek runs once per part.** The two sides of a conversation are always in one part, so connections are complete, and all cores work. Scripts that compare many hosts lose sight of the others. WIREROOM's detectors cover that.
+- **Pipeline expressions are parsed, never evaluated as JavaScript.** A flow can come from a file that somebody else wrote.
+- **Each record that leaves a pipeline remembers its source records,** also after grouping. `wr.out` turns that into a display filter.
+- **Runs, Zeek lines and links are thrown away when an item is processed again,** because conversations get new numbers. They can be made again.
 
 - **The lock sits in the splitter.** One place reads evidence. What it does not write does not exist for the rest of the app. The cost: a decision about sealed packets or a clock means processing that item again.
 - **Clock corrections go into the results, never into the evidence.** The parts carry corrected times, so filters, charts and exports agree.

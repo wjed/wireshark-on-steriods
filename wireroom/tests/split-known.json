@@ -26,6 +26,10 @@
   "vsomeip_coverage.pcapng.gz": "The file mixes network packets with exported data that has no addresses. That data stays in part 0 while the connection it belongs to is elsewhere. Here the exported data teaches the decoder a port.",
   "profinet_coverage.pcapng.gz": "Two devices agree on a connection over IP and then exchange data in plain Ethernet frames, which have no IP addresses and stay in part 0. The protocol label is PNIO instead of PNIO_PS.",
   "profinet_coverage_gsd.pcap.gz": "Two devices agree on a connection over IP and then exchange data in plain Ethernet frames, which have no IP addresses and stay in part 0. The protocol label is PNIO instead of PNIO_PS.",
-  "socks_coverage.pcapng.gz": "For a proxied connection the SOCKS decoder opens a stream of its own that no packet shows, so Wireshark skips a number. WIREROOM counts only streams that packets show."
+  "socks_coverage.pcapng.gz": "For a proxied connection the SOCKS decoder opens a stream of its own that no packet shows, so Wireshark skips a number. WIREROOM counts only streams that packets show.",
+  "ipsec_coverage.pcapng.gz": "The expert checks IPsec sequence numbers by key number (SPI) alone. When other hosts use the same key number, it compares numbers that have nothing to do with each other. Split, each pair is judged alone. Also, one conversation appears directly and inside a tunnel.",
+  "communityid_ipv6.pcap.gz": "The expert checks IPsec sequence numbers by key number (SPI) alone. When other hosts use the same key number, it compares numbers that have nothing to do with each other. Split, each pair is judged alone.",
+  "opensafety_coverage.pcap.gz": "The expert's check of safety frames depends on what the decoder learned from other devices. Only the expert notes differ.",
+  "rrc_coverage.pcapng.gz": "A phone network trace: the decoder learns channel numbers from messages between other hosts. Only the expert notes differ."
  }
 }

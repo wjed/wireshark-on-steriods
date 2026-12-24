@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { analyze, type Analysis } from "./analysis.ts";
 import { CORES, DATA, engineEnv, rules, tool } from "./config.ts";
 import { CustodyLog } from "./custody.ts";
-import { checkFilter, columnPart, decodePart, decodeSettings, filterPart, inParallel, sha256File, sharkd } from "./engine.ts";
+import { checkFilter, columnPart, decodePart, decodeSettings, discard, filterPart, inParallel, sha256File, sharkd } from "./engine.ts";
 import { Facts, fromId, packetId, quote } from "./facts.ts";
 import { BY_FIELD } from "./fields.ts";
 import { FilterError, plan, type Names } from "./filter.ts";
@@ -92,6 +92,7 @@ export class Case extends EventEmitter {
     try { fs.rmSync(path.join(c.dir, "derived", "slices"), { recursive: true, force: true }); } catch { /* still open somewhere; they are only copies */ }
     c.facts = await Facts.open(path.join(c.dir, "derived", "facts.duckdb"));
     c.analysis = c.get("derived", "analysis");
+    if (c.facts.zeekOutdated) c.remove("meta", "zeek");
     // Facts can always be worked out again from the evidence, so a new version simply does that.
     if (c.facts.outdated) for (const i of c.items) if (i.status === "ready" && i.stored) { i.status = "waiting"; c.saveItem(i); }
     for (const i of c.items) if (i.status === "waiting") c.enqueue(i.id);
@@ -287,8 +288,8 @@ export class Case extends EventEmitter {
     push();
     const dir = this.partDir(item);
     await sharkd.forget(path.join(this.dir, "derived", "slices"));
-    fs.rmSync(path.join(this.dir, "derived", "slices"), { recursive: true, force: true });
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(path.join(this.dir, "derived", "slices"), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     fs.mkdirSync(dir, { recursive: true });
 
     let source = this.evidencePath(item);
@@ -309,7 +310,7 @@ export class Case extends EventEmitter {
     const job: SplitJob = { source, outDir: dir, parts: CORES * 3, policy: this.policy(item), clockOffsetNs: item.clockOffsetNs };
     if (item.size < 3e6) job.parts = 4;
     const split = await splitInWorker(job, (packets, fraction) => { work.packets = packets; work.fraction = fraction; push(); });
-    for (const f of ["readable.pcapng", "converted.pcapng"]) fs.rmSync(path.join(dir, f), { force: true });
+    for (const f of ["readable.pcapng", "converted.pcapng"]) discard(path.join(dir, f));
     item.timings.split = (performance.now() - began) / 1000;
 
     work.phase = "decode";
@@ -347,10 +348,10 @@ export class Case extends EventEmitter {
     for (const t of ["zeek", "flow_out", "flow_ref"]) await this.facts.run(`DELETE FROM ${t}`);
     this.remove("meta", "zeek");
     for (const r of this.all("flowrun")) this.remove("flowrun", r.id);
-    fs.rmSync(path.join(this.dir, "derived", "flows"), { recursive: true, force: true });
+    discard(path.join(this.dir, "derived", "flows"));
     await this.facts.loadItem(item.id, split.indexFile, sorted.map((p) => path.join(dir, `${p.file}.tsv`)));
-    for (const p of split.parts) fs.rmSync(path.join(dir, `${p.file}.tsv`), { force: true });
-    fs.rmSync(split.indexFile, { force: true });
+    for (const p of split.parts) discard(path.join(dir, `${p.file}.tsv`));
+    discard(split.indexFile);
     item.timings.store = (performance.now() - storeStart) / 1000;
     item.timings.searchable = (Date.now() - Date.parse(item.receivedAt)) / 1000;
     this.engineResults.clear();
@@ -516,7 +517,7 @@ export class Case extends EventEmitter {
     if (bad) throw new FilterError(`The engine could not run this filter: ${bad.error.split("\n")[0]}`);
     fs.writeFileSync(tmp, results.map((r) => r.rows.map((n) => `${r.item},${r.part},${n}\n`).join("")).join(""));
     await this.facts.run(`CREATE OR REPLACE TABLE ${table} AS SELECT p.id FROM read_csv(${quote(tmp.replace(/\\/g, "/"))}, header=false, auto_detect=false, columns={'item':'INTEGER','part':'SMALLINT','seq':'INTEGER'}) e JOIN packets p USING (item, part, seq)`);
-    fs.rmSync(tmp);
+    discard(tmp);
     return table;
   }
 
@@ -549,7 +550,7 @@ export class Case extends EventEmitter {
       });
       const list = files.filter((f) => fs.statSync(f).size > 0).map((f) => quote(f.replace(/\\/g, "/")));
       await this.facts.run(`CREATE OR REPLACE TABLE ${table} AS SELECT p.id, left(e.value, 400) AS value FROM (SELECT *, regexp_extract(filename, '-(\\d+)-(\\d+)\\.tsv$', 1)::INTEGER item, regexp_extract(filename, '-(\\d+)-(\\d+)\\.tsv$', 2)::SMALLINT part FROM read_csv([${list.join(",")}], header=false, auto_detect=false, delim='\t', quote='', escape='', nullstr='', filename=true, ignore_errors=true, strict_mode=false, max_line_size=33554432, columns={'seq':'INTEGER','value':'VARCHAR'})) e JOIN packets p USING (item, part, seq) WHERE e.value IS NOT NULL`);
-    } finally { for (const f of files) fs.rmSync(f, { force: true }); }
+    } finally { for (const f of files) discard(f); }
     const kind = await this.facts.one<{ num: boolean }>(`SELECT COALESCE(bool_and(TRY_CAST(value AS DOUBLE) IS NOT NULL), false) num FROM (SELECT value FROM ${table} LIMIT 2000)`);
     return { sql: `(SELECT any_value(x.value) FROM ${table} x WHERE x.id = packets.id)`, num: kind.num };
   }

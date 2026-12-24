@@ -8,6 +8,7 @@ import { DATA, ROOT } from "./config.ts";
 import { setMemoryLimit, sharkd, stopEngines } from "./engine.ts";
 import { packetDetail } from "./slices.ts";
 import { packetList } from "./views.ts";
+import { startZeek, zeekVersion } from "./zeek.ts";
 
 /** Runs a delivery folder through the same pipeline the app uses. */
 export async function takeIn(folder: string, id: string, opts: { decide?: boolean; log?: (s: string) => void } = {}): Promise<Case> {
@@ -37,8 +38,13 @@ if (cmd === "analyze") {              // only the analysis again, for work on th
 } else if (cmd === "take-in" || cmd === "demo") {
   const from = folder ?? path.join(DATA, "demo", "silent-harbor");
   const c = await takeIn(from, id ?? path.basename(from), { decide: true });
+  if (zeekVersion()) { const z = await startZeek(c, "analysis"); console.log(`Zeek ${z.version}: ${z.lines.toLocaleString("en-US")} log lines in ${z.seconds.toFixed(0)} s, ${z.tied} of ${z.tieable} tied to their packets`); }
   fs.writeFileSync(path.join(DATA, "cases", c.info.id, "finished"), "");
   show(c);
+} else if (cmd === "zeek" && folder) {     // Zeek again on a finished case
+  const c = await Case.open(folder), z = await startZeek(c, "analysis");
+  console.log(`${z.lines} lines, ${z.tied} of ${z.tieable} tied, ${z.seconds.toFixed(0)} s`);
+  c.close();
 } else if (cmd === "ai-test") await aiTest(folder ?? "silent-harbor");
 else if (cmd === "measure") await measure(folder ?? path.join(DATA, "demo", "silent-harbor"));
 
@@ -115,7 +121,7 @@ async function measure(from: string) {
   clearInterval(watch);
   const truth = JSON.parse(fs.readFileSync(path.join(from, "truth.json"), "utf8"));
   const rare: number[] = [];
-  for (const f of ["tcp.analysis.flags", "ip.ttl < 60 && tcp", 'frame contains "password"']) { const t = performance.now(); await packetList(c, f, 0, 200); rare.push((performance.now() - t) / 1000); }
+  for (const f of ["tcp.analysis.flags", "ip.hdr_len > 20", 'frame contains "password"']) { const t = performance.now(); await packetList(c, f, 0, 200); rare.push((performance.now() - t) / 1000); }
   const result = {
     date: new Date().toISOString().slice(0, 10), computer: `${os.cpus()[0].model.trim()}, ${Math.round(os.totalmem() / 2 ** 30)} GB of memory`, packets: truth.items.A.packets, bytes: truth.items.A.bytes,
     old: { open: +old.open.toFixed(1), filter: +middle(old.each).toFixed(1), filters: old.each.map((x) => +x.toFixed(1)), memoryGb: +(memory / 1e9).toFixed(1), how: "sharkd, Wireshark's own engine without its window, loaded the whole file and ran each filter over it. The window adds a little to each time." },

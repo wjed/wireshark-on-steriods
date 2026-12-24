@@ -153,6 +153,9 @@ export async function filterPart(part: string, filter: string): Promise<{ rows: 
   });
 }
 
+/** Removes a working copy. Another program, a virus scanner for example, can hold it for a moment. That must not stop the work. */
+export function discard(file: string) { try { fs.rmSync(file, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 }); } catch { /* it goes with the next cleaning */ } }
+
 // sharkd: packet detail, streams and files, always on a small slice ------------------------------
 
 export class SharkdError extends Error { constructor(message: string, readonly code = 0) { super(message); } }

@@ -136,6 +136,7 @@ export function toSql(n: Node, names: Names): string {
     case "not": return `(NOT ${toSql(n.a, names)})`;
     case "has": return has(n.field);
     case "in": {
+      if (n.field === "wr.line") return zeekLines(n.values.map((v) => (Array.isArray(v) ? NaN : whole(v))).filter(Number.isFinite).join(",") || "NULL");
       const each = n.values.map((v) => Array.isArray(v)
         ? both(n.field, (f) => `(${compare(f, ">=", v[0], names)} AND ${compare(f, "<=", v[1], names)})`, " OR ")
         : compare(n.field, "==", v, names));
@@ -166,6 +167,8 @@ function has(field: string): string {
   }, " OR ");
 }
 
+const zeekLines = (ids: string) => `(id IN (SELECT q.id FROM packets q JOIN zeek z ON q.conv=z.conv AND q.ts BETWEEN z.w0 AND z.w1 WHERE z.id IN (${ids})))`;
+
 function compare(field: string, op: string, v: Value, names: Names): string {
   if (op === "===" || op === "!==" || op === "~=") throw new NotHere(op);
   if (op === "!=") {                          // every value differs, and there is one
@@ -186,7 +189,11 @@ function compare(field: string, op: string, v: Value, names: Names): string {
     const m = /^(\d{8,20})\/(\d{1,9})$/.exec(v.text);
     if (op !== "==" || !m) throw new FilterError('Write wr.out == "run/record".');
     const r = `SELECT src FROM flow_ref WHERE run=${quote(m[1])} AND n=${m[2]}`, k = `(SELECT any_value(kind) FROM flow_out WHERE run=${quote(m[1])})`;
-    return `CASE WHEN ${k} = 'packets' THEN id IN (${r}) WHEN ${k} = 'conversations' THEN conv IN (${r}) ELSE conv IN (SELECT z.conv FROM zeek z WHERE z.id IN (${r})) END`;
+    return `CASE WHEN ${k} = 'packets' THEN id IN (${r}) WHEN ${k} = 'conversations' THEN conv IN (${r}) ELSE ${zeekLines(r)} END`;
+  }
+  if (field === "wr.line") {                // the packets of the connection behind one line of Zeek
+    if (op !== "==") throw new FilterError("wr.line can only be compared with == or in { }.");
+    return zeekLines(String(whole(v)));
   }
   if (field === "wr.expert") {              // one message of Wireshark's expert, word for word
     if (op !== "==") throw new FilterError("wr.expert can only be compared with ==.");

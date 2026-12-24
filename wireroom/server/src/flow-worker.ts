@@ -18,6 +18,10 @@ const refs = new Map<number, [conv: number | null, packet: number | null]>();
 function proof(e: Ev): { filter: string; more: number } {
   const convs = new Set<number>(), nums = new Map<number, Set<number>>(), limit = 400;
   let n = 0, more = 0;
+  if (job.kind.startsWith("zeek:")) {        // a line of Zeek stands for the packets of its connection
+    const lines = e.src.filter((s) => refs.get(s)?.[0] != null), few = lines.slice(0, limit);
+    return { filter: !few.length ? "" : few.length === 1 ? `wr.line == ${few[0]}` : `wr.line in {${few.join(", ")}}`, more: lines.length - few.length };
+  }
   for (const s of e.src) {
     const r = refs.get(s);
     if (!r) continue;
