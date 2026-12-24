@@ -364,7 +364,7 @@ function learnMedia(text: string, media: Set<number>) {
       if (current) ports[ports.length - 1][0] = ip; else session = ip;
       continue;
     }
-    const m = /^m=(?:audio|video|image) (\d+)/.exec(line);
+    const m = /^m=[A-Za-z0-9-]+ (\d+)/.exec(line);
     if (m) { current = +m[1]; ports.push([0, current]); }
   }
   for (const [ip, port] of ports) {

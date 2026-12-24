@@ -1,0 +1,26 @@
+{
+ "about": "Sample captures from test/captures whose packets decode differently when they are split by pair of hosts, and why. Anything not listed here fails the test.",
+ "files": {
+  "asphodel-responses.pcap": "A device is found by a broadcast to everyone. The direct answer goes to another part, where the decoder has not seen the question.",
+  "asphodel_coverage.pcap.gz": "A device is found by a broadcast to everyone. The direct answer goes to another part, where the decoder has not seen the question.",
+  "roon_discovery_coverage.pcap.gz": "A device is found by a broadcast to everyone. The direct answer goes to another part, where the decoder has not seen the question.",
+  "ldss_digest_end.pcap.gz": "A device is found by a broadcast to everyone. The direct answer goes to another part, where the decoder has not seen the question.",
+  "ldss_proxy.pcap.gz": "A device is found by a broadcast to everyone. The direct answer goes to another part, where the decoder has not seen the question.",
+  "rdp_coverage.pcapng.gz": "The file mixes network packets with exported data that has no addresses. That data stays in part 0 while the connection it belongs to is elsewhere.",
+  "iperf3_coverage.pcapng.gz": "The file mixes network packets with exported data that has no addresses. That data stays in part 0 while the connection it belongs to is elsewhere. The decoder also has a bug on these packets either way.",
+  "pgsql_coverage.pcapng.gz": "The file mixes network packets with exported data that has no addresses. That data stays in part 0 while the connection it belongs to is elsewhere.",
+  "enip_fwdopen_connections.pcapng.gz": "The file mixes network packets with exported data that has no addresses. That data stays in part 0 while the connection it belongs to is elsewhere.",
+  "usbip_coverage.pcapng.gz": "The file mixes network packets with exported data that has no addresses. That data stays in part 0 while the connection it belongs to is elsewhere.",
+  "ftp_coverage.pcap.gz": "One host tells another where a third will connect. The connection to the third host is a different pair. Here: FTP between two servers.",
+  "iscsi_coverage.pcap.gz": "One host tells another where a third will connect. The connection to the third host is a different pair. Here: an iSCSI session that moves to a second address on a port that is not the usual one.",
+  "rtpproxy_query.pcap.gz": "One host tells another where a third will connect. The connection to the third host is a different pair. Here: a call proxy that is told about the audio by a control program.",
+  "rtpproxy_coverage.pcapng.gz": "One host tells another where a third will connect. The connection to the third host is a different pair. Here: a call proxy that is told about the audio by a control program.",
+  "uma_coverage.pcap.gz": "One host tells another where a third will connect. The connection to the third host is a different pair. Here: a phone gateway that names a second server for data.",
+  "wsp_coverage.pcap.gz": "One host tells another where a third will connect. The connection to the third host is a different pair. Here: a WAP session redirected to another address.",
+  "sctp_coverage.pcapng.gz": "SCTP lets one connection use several addresses on each side. The relative counter restarts for the second address.",
+  "enip_coverage.pcap.gz": "A connection is set up between two hosts and its data goes to a multicast address, which has no clear pair.",
+  "lbttcp_coverage.pcap.gz": "The decoder recognizes a protocol on an unusual port only after seeing the same server talk to someone else.",
+  "mip6_coverage.pcap.gz": "The decoder leaves its protocol label over from an earlier packet of another pair. The decoded content is the same.",
+  "epl_coverage.pcap.gz": "The decoder looks up a device's profile from another pair of the same industrial network. One word in the summary is missing."
+ }
+}

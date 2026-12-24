@@ -104,8 +104,7 @@ export function parse(text: string): Node {
 }
 
 // Protocols whose presence frame.protocols shows exactly. tests/filters.ts checks each against the engine.
-const PROTOCOLS = new Set(["eth", "ip", "ipv6", "tcp", "udp", "icmp", "icmpv6", "arp", "dns", "http", "tls", "dhcp", "ftp", "ftp-data", "smtp", "imf", "sip", "sdp", "rtp", "rtcp",
-  "ntp", "mdns", "llmnr", "nbns", "ssh", "smb2", "kerberos", "quic", "pop", "imap", "telnet", "urlencoded-form"]);
+const PROTOCOLS = new Set(["eth", "ip", "ipv6", "tcp", "udp", "icmp", "icmpv6", "arp", "dhcp", "rtp", "rtcp", "ntp", "mdns", "llmnr", "nbns"]);
 const STRINGS = new Set(["dns.qry.name", "dns.cname", "http.request.method", "http.host", "http.request.uri", "http.user_agent", "http.cookie", "http.set_cookie", "http.content_type",
   "http.referer", "http.date", "http.authbasic", "urlencoded-form.key", "urlencoded-form.value", "tls.handshake.extensions_server_name", "tls.handshake.ja4", "dhcp.option.hostname",
   "ftp.request.command", "ftp.request.arg", "smtp.req.command", "imf.subject", "sip.Method", "sip.from.user", "sip.to.user", "sip.Call-ID"]);
@@ -162,6 +161,7 @@ function has(field: string): string {
   return both(field, (f) => {
     const spec = BY_FIELD.get(f);
     if (!spec || f.startsWith("_ws.col")) throw new NotHere(field);
+    if (spec.type === "flag") return `COALESCE(${spec.column}, false)`;
     return `(${spec.column} IS NOT NULL)`;
   }, " OR ");
 }
@@ -213,7 +213,7 @@ function one(field: string, op: string, v: Value): string {
     return `COALESCE(${text(own.column, op, v.text)}, false)`;
   }
   const spec = BY_FIELD.get(field);
-  if (!spec || field.startsWith("_ws.")) throw new NotHere(field);
+  if (!spec || spec.type === "flag" || field.startsWith("_ws.")) throw new NotHere(field);
   const c = spec.column;
   const also = (test: string) => `(id IN (SELECT id FROM more WHERE field=${quote(field)} AND ${test}))`;
   if (spec.type === "num") {
@@ -249,7 +249,7 @@ function one(field: string, op: string, v: Value): string {
 function text(c: string, op: string, v: string): string {
   if (op === "==") return `${c} = ${quote(v)}`;
   if (op === "contains") return `contains(${c}, ${quote(v)})`;
-  if (op === "matches" && /^[\w .\-@/|()?*+:=&%]*$/.test(v) && !/[?*+]{2}|\(\?/.test(v)) return `regexp_matches(${c}, ${quote(v)}, 'i')`;
+  if (op === "matches" && /^[\w .\-@/|()?*+:=&%^$\[\]\\]*$/.test(v) && !/[?*+]{2}|\(\?|\\[^.?*+()|\\/\[\]^$dws-]/.test(v)) return `regexp_matches(${c}, ${quote(v)}, 'i')`;
   throw new NotHere(op);
 }
 

@@ -1,0 +1,38 @@
+// All tests. SPDX-License-Identifier: GPL-2.0-or-later
+//   node dist/tests.mjs unit              seconds
+//   node dist/tests.mjs case              a small generated case, end to end (about 2 minutes)
+//   node dist/tests.mjs full              the two finished demo cases against their truth files
+//   node dist/tests.mjs split [1/4]       split against unsplit on Wireshark's own sample captures
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DATA, ROOT } from "../server/src/config.ts";
+import { sharkd, stopEngines } from "../server/src/engine.ts";
+import { caseTests, serviceTests } from "./case.ts";
+import { tally } from "./check.ts";
+import { splitTest } from "./split.ts";
+import { unitTests } from "./unit.ts";
+
+os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL);
+const [what = "unit", arg = "1/1"] = process.argv.slice(2);
+if (what === "unit") await unitTests();
+else if (what === "case") {
+  const folder = path.join(DATA, "demo", "test");
+  if (!fs.existsSync(path.join(folder, "case.json"))) spawnSync("python", [path.join(ROOT, "generator", "generate.py"), "--case", "copper-lantern", "--scale", "0.02", "--out", folder], { stdio: "inherit" });
+  spawnSync(process.execPath, ["--no-warnings", path.join(ROOT, "dist", "cli.mjs"), "demo", folder, "test-case"], { stdio: ["ignore", "ignore", "inherit"] });
+  await caseTests("test-case", path.join(folder, "truth.json"), false);
+  await sharkd.forget("");
+  await serviceTests("test-case", path.join(folder, "truth.json"));
+  await sharkd.forget("");
+  fs.rmSync(path.join(DATA, "cases", "test-case"), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+} else if (what === "full") for (const id of ["silent-harbor", "copper-lantern"]) await caseTests(id, path.join(DATA, "demo", id, "truth.json"), true);
+else if (what === "split") {
+  const r = await splitTest(arg), known = JSON.parse(fs.readFileSync(path.join(ROOT, "tests", "split-known.json"), "utf8")).files;
+  console.log(`${r.files} sample files. ${r.onePart} hold a single pair of hosts, ${r.notCapture} are not readable captures. ${r.compared} compared: ${r.same} the same, ${r.differ.length} different. ${r.packets - r.packetsDiffer} of ${r.packets} packets the same.`);
+  for (const f of r.failed) console.log("  decoder crash, whole or split:", f.slice(0, 160));
+  for (const d of r.differ) { const why = known[d.name]; if (why) { tally.ok++; console.log("  known  ", d.name, `(${d.packets} packets):`, why); } else { tally.bad++; console.log("  FAIL  ", d.name, d.packets, Object.entries(d.fields).map(([k, v]) => `${k}:${v}`).join(" "), "\n         ", d.example); } }
+}
+stopEngines();
+console.log(`\n${tally.ok} passed, ${tally.bad} failed`);
+process.exit(tally.bad ? 1 : 0);

@@ -5,7 +5,7 @@ export interface FieldSpec {
   column: string;
   field: string;
   /** ip and mac: addresses. num: whole number. time: seconds with fraction. */
-  type: "text" | "num" | "ip" | "mac";
+  type: "text" | "num" | "ip" | "mac" | "flag";
 }
 const f = (field: string, type: FieldSpec["type"] = "text", column = field.replace(/^_ws\.col\./, "col_").replace(/[.-]/g, "_").toLowerCase()): FieldSpec => ({ column, field, type });
 
@@ -29,6 +29,9 @@ export const FIELDS: FieldSpec[] = [
   f("pop.request.command"), f("pop.request.parameter"), f("imap.request.command"),
   f("sip.Method"), f("sip.Status-Code", "num"), f("sip.from.user"), f("sip.to.user"), f("sip.Call-ID"),
   f("rtp.ssrc"), f("rtp.p_type", "num"),
+  // Whether a protocol appears in the decoded tree. frame.protocols misses packets that only carry the
+  // middle of a longer message, so protocols that run over TCP are asked for by name.
+  ...["tls", "http", "dns", "smtp", "imf", "ftp", "ftp-data", "sip", "sdp", "ssh", "smb2", "kerberos", "pop", "imap", "telnet", "urlencoded-form"].map((p) => f(p, "flag", `has_${p.replace("-", "_")}`)),
   f("ntp.xmt"), f("nbns.name"), f("kerberos.CNameString"), f("telnet.data"), f("smb2.filename"),
 ];
 

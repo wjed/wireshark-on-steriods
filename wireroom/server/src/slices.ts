@@ -169,6 +169,7 @@ export async function packetDetail(c: Case, letter: string, num: number, whole =
   const cutDone = performance.now();
   const d = await sharkd.use(slice.file, (s) => s.call("frame", { frame, proto: true, bytes: true, columns: true, color: true }));
   relabel(d.tree, frame, num, letter);
+  renumber(d.tree, slice.nums);
   return {
     item: letter, num, conv: p.conv, flag: p.flag, decoded: p.decoded, ts: p.ts, len: p.len, caplen: p.caplen,
     tree: d.tree, bytes: d.bytes ?? "", sources: d.ds ?? [], follow: (d.fol ?? []).map((f: string[]) => f[0]), color: d.bg ? { bg: d.bg, fg: d.fg } : null,
@@ -183,6 +184,19 @@ function relabel(tree: any[], frame: number, num: number, letter: string) {
   top.l = `Item ${letter}, packet ${num}: ${String(top.l).replace(/^Frame \d+: (Packet, )?/, "")}`;
   for (const n of top.n ?? []) if (n.fn === "frame.number" && n.l === `Frame Number: ${frame}`) { n.l = `Frame Number: ${num} (packet ${frame} of the slice cut for this view)`; n.f = `frame.number == ${num}`; }
   top.n = (top.n ?? []).filter((n: any) => n.fn !== "frame.time" && n.fn !== "frame.time_relative" && n.fn !== "frame.time_delta" && n.fn !== "frame.time_delta_displayed");
+}
+
+/** Fields that point at another packet carry the slice's number. Show the original one instead. */
+function renumber(nodes: any[], nums: number[]) {
+  for (const n of nodes ?? []) {
+    if (n.t === "framenum" && n.fnum && nums[n.fnum - 1]) {
+      const own = String(n.fnum), at = String(n.l).lastIndexOf(own);
+      if (at >= 0) n.l = `${n.l.slice(0, at)}${nums[n.fnum - 1]}${n.l.slice(at + own.length)}`;
+      n.jump = nums[n.fnum - 1];
+      delete n.f;
+    }
+    if (n.n) renumber(n.n, nums);
+  }
 }
 
 export async function followStream(c: Case, letter: string, num: number, kind: string) {

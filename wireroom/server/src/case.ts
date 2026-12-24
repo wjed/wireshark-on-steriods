@@ -62,6 +62,7 @@ export class Case extends EventEmitter {
   phase: "idle" | "working" | "analyzing" = "idle";
   private queue: number[] = [];
   private running: Promise<void> | null = null;
+  private arrivals: { size: number; id: number }[] & { active?: boolean } = [];
   private engineResults = new Map<string, Promise<string>>();
 
   private constructor(id: string) {
@@ -84,6 +85,7 @@ export class Case extends EventEmitter {
     c.items = c.all<Item>("item").sort((a, b) => a.id - b.id);
     // Work that was cut short by a closed program starts again.
     for (const i of c.items) if (i.status === "working" || i.status === "receiving") { i.status = i.stored ? "waiting" : "failed"; i.error = i.stored ? "" : "Receiving was interrupted. Deliver the file again."; c.saveItem(i); }
+    try { fs.rmSync(path.join(c.dir, "derived", "slices"), { recursive: true, force: true }); } catch { /* still open somewhere; they are only copies */ }
     c.facts = await Facts.open(path.join(c.dir, "derived", "facts.duckdb"));
     c.analysis = c.get("derived", "analysis");
     for (const i of c.items) if (i.status === "waiting") c.enqueue(i.id);
@@ -139,13 +141,20 @@ export class Case extends EventEmitter {
   /** Takes in one file: hash while reading, copy into the evidence store, read the copy back and compare. */
   async receive(item: Item, source: Readable, size: number, role: Role): Promise<Item> {
     if (item.status !== "expected" && item.status !== "failed") throw new CaseError(`Item ${item.letter} was already received.`);
-    const start = performance.now();
     item.status = "receiving";
     item.error = "";
     item.sha256 = item.copyVerified = "";
-    item.receivedAt = now();
     item.size = size;
     this.saveItem(item);
+    // One disk, one file at a time, the smallest first. Several at once would only slow each other down.
+    const turn = { size, id: item.id };
+    this.arrivals.push(turn);
+    await new Promise((r) => setTimeout(r, 30));
+    while (this.arrivals.active || this.arrivals.some((x) => x.size < turn.size || (x.size === turn.size && x.id < turn.id))) await new Promise((r) => setTimeout(r, 30));
+    this.arrivals.active = true;
+    this.arrivals.splice(this.arrivals.indexOf(turn), 1);
+    const start = performance.now();
+    item.receivedAt = now();
     const temp = path.join(this.dir, "evidence", `.receiving-${item.id}`);
     const hash = crypto.createHash("sha256");
     let done = 0, shown = 0;
@@ -167,9 +176,7 @@ export class Case extends EventEmitter {
       item.copyVerified = copy;
       item.stages.verified = now();
       item.timings.receive = (performance.now() - start) / 1000;
-      // Of two equal files, the one registered first is kept. Wait for its hash if it is still arriving.
-      while (this.items.some((x) => x.id < item.id && x.status === "receiving" && !x.copyVerified && x.size === item.size)) await new Promise((r) => setTimeout(r, 50));
-      const twin = this.items.find((x) => x !== item && x.sha256 === item.sha256 && (x.stored || (x.id < item.id && x.copyVerified)));
+      const twin = this.items.find((x) => x !== item && x.sha256 === item.sha256 && x.stored);
       if (twin) {
         fs.rmSync(temp);
         item.status = "duplicate";
@@ -189,7 +196,7 @@ export class Case extends EventEmitter {
       item.status = "failed";
       item.error = (e as Error).message;
       this.custody.add(role, "Intake failed", item.letter, { error: item.error });
-    }
+    } finally { this.arrivals.active = false; }
     this.saveItem(item);
     if (item.status === "waiting") this.enqueue(item.id);
     return item;
@@ -211,7 +218,9 @@ export class Case extends EventEmitter {
     await new Promise((r) => setTimeout(r, 50));
     const touched: Item[] = [];
     this.phase = "working";
-    while (this.queue.length || this.items.some((i) => i.status === "receiving")) {
+    // A second file of exactly the same size as one that is here is most likely a duplicate: do not wait for it.
+    const arriving = () => this.items.some((i) => i.status === "receiving" && !this.items.some((x) => x !== i && x.stored && x.size === i.size));
+    while (this.queue.length || arriving()) {
       if (!this.queue.length) { await new Promise((r) => setTimeout(r, 100)); continue; }
       // Small deliveries first: they are ready while the big one is still on its way.
       this.queue.sort((a, b) => this.items[a - 1].size - this.items[b - 1].size);
@@ -229,14 +238,10 @@ export class Case extends EventEmitter {
       const t = performance.now();
       this.emit("event", { type: "phase", phase: "analyzing" });
       try {
-        await this.facts.finish();
-        for (const i of touched) { i.timings.order = (performance.now() - t) / 1000; i.timings.searchable = (Date.now() - Date.parse(i.receivedAt)) / 1000; this.saveItem(i); }
-        this.engineResults.clear();
-        this.emit("event", { type: "searchable" });
         await this.analyzeAll();
         for (const i of touched) {
           i.status = "ready"; i.stages.analyzed = now(); i.holder = "analysis"; i.holderSince = now();
-          i.timings.analyze = (performance.now() - t) / 1000 - i.timings.order;
+          i.timings.analyze = (performance.now() - t) / 1000;
           this.saveItem(i);
           this.custody.add("analysis", "Analysis finished", i.letter, { packetsDecoded: i.split?.kept ?? 0 });
         }
@@ -329,6 +334,8 @@ export class Case extends EventEmitter {
     for (const p of split.parts) fs.rmSync(path.join(dir, `${p.file}.tsv`), { force: true });
     fs.rmSync(split.indexFile, { force: true });
     item.timings.store = (performance.now() - storeStart) / 1000;
+    item.timings.searchable = (Date.now() - Date.parse(item.receivedAt)) / 1000;
+    this.engineResults.clear();
     const { indexFile: _, ...rest } = split;
     item.split = rest;
     item.settings = decodeSettings();

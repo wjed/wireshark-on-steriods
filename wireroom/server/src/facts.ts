@@ -14,8 +14,11 @@ const S = quote(SEP);
 export const packetId = (item: number, num: number) => item * 4294967296 + num;
 export const fromId = (id: number) => ({ item: Math.floor(id / 4294967296), num: id % 4294967296 });
 
-const TYPE: Record<string, string> = { text: "VARCHAR", ip: "VARCHAR", mac: "VARCHAR", num: "INTEGER" };
+const TYPE: Record<string, string> = { text: "VARCHAR", ip: "VARCHAR", mac: "VARCHAR", num: "INTEGER", flag: "BOOLEAN" };
 const first = (c: string) => `CASE WHEN contains(${c}, ${S}) THEN split_part(${c}, ${S}, 1) ELSE ${c} END`;
+
+/** Where the decoder's text mentions another packet by its number inside the part. */
+export const LOCAL_REF = "([Rr]eassembled in #?|\\((?:request|reply|Call|Reply) [Ii]n |Dup ACK |Retrans |\\[req: #|Original Packet |\\[response to )(\\d+)";
 
 export class Facts {
   private constructor(private instance: DuckDBInstance, private pool: DuckDBConnection[], readonly file: string) {}
@@ -65,9 +68,11 @@ export class Facts {
   private async schema() {
     const columns = FIELDS.map((f) => `${f.column} ${TYPE[f.type]}`).join(", ");
     await this.run(`CREATE TABLE IF NOT EXISTS packets (id BIGINT, item INTEGER, num INTEGER, ts BIGINT, len INTEGER, caplen INTEGER, part SMALLINT, seq INTEGER, off BIGINT,
-      flag TINYINT, decoded BOOLEAN, conv INTEGER, src VARCHAR, dst VARCHAR, sport INTEGER, dport INTEGER, ckey BIGINT, ${columns})`);
+      flag TINYINT, decoded BOOLEAN, conv INTEGER, src VARCHAR, dst VARCHAR, sport INTEGER, dport INTEGER, ${columns})`);
     // Values beyond the first, for the few packets where one field appears more than once.
     await this.run(`CREATE TABLE IF NOT EXISTS more (id BIGINT, field VARCHAR, value VARCHAR)`);
+    // The analysis fills this one. It has to exist before, because lists show host names.
+    await this.run(`CREATE TABLE IF NOT EXISTS hosts (item INTEGER, ip VARCHAR, mac VARCHAR, local BOOLEAN, name VARCHAR)`);
   }
 
   async dropItem(item: number) {
@@ -93,31 +98,33 @@ export class Facts {
     }
     const select = FIELDS.map((f) =>
       f.type === "num" ? `${numeric(`r.${f.column}`)} AS ${f.column}`
-        : f.type === "text" ? `r.${f.column}` : `${first(`r.${f.column}`)} AS ${f.column}`).join(", ");
+        : f.type === "flag" ? `(r.${f.column} IS NOT NULL) AS ${f.column}` : f.type === "text" ? `r.${f.column}` : `${first(`r.${f.column}`)} AS ${f.column}`).join(", ");
     const a = (v: string) => `COALESCE(${first(`r.ip_${v}`)}, ${first(`r.ipv6_${v}`)}, ${v === "src" ? first("r.arp_src_proto_ipv4") : first("r.arp_dst_proto_ipv4")}, ${first(`r.eth_${v}`)})`;
     const port = (v: string) => `COALESCE(${numeric(`r.tcp_${v}`)}, ${numeric(`r.udp_${v}`)})`;
-    await this.run(`INSERT INTO packets SELECT ${item}::BIGINT*4294967296 + i.num, ${item}, i.num, i.ts, i.len, i.caplen, i.part, i.seq, i.off, i.flag, r.seq IS NOT NULL, NULL,
-      ${a("src")}, ${a("dst")}, ${port("srcport")}, ${port("dstport")},
-      CASE WHEN r.tcp_stream IS NOT NULL THEN ${item}::BIGINT*10000000000000 + i.part*10000000000 + ${numeric("r.tcp_stream")}::BIGINT*2
-           WHEN r.udp_stream IS NOT NULL THEN ${item}::BIGINT*10000000000000 + i.part*10000000000 + ${numeric("r.udp_stream")}::BIGINT*2+1
-           ELSE -1 - (hash(${item}, least(${a("src")},${a("dst")}), greatest(${a("src")},${a("dst")}), r.col_protocol) >> 2)::BIGINT END,
-      ${select} FROM ${idx} i LEFT JOIN ${raw} r ON r.part=i.part AND r.seq=i.seq`);
+    // Every conversation gets a number of its own, because the decoder counts from 0 in each part.
+    const ckey = `CASE WHEN r.tcp_stream IS NOT NULL THEN i.part*10000000000 + ${numeric("r.tcp_stream")}::BIGINT*2
+           WHEN r.udp_stream IS NOT NULL THEN i.part*10000000000 + ${numeric("r.udp_stream")}::BIGINT*2+1
+           ELSE -1 - (hash(least(${a("src")},${a("dst")}), greatest(${a("src")},${a("dst")}), r.col_protocol) >> 2)::BIGINT END`;
+    const base = (await this.one<{ m: number | null }>(`SELECT max(conv) m FROM packets`)).m ?? 0;
+    await this.run(`CREATE OR REPLACE TABLE ck AS SELECT ckey, ${base} + (row_number() OVER (ORDER BY min(num)))::INTEGER AS c FROM (SELECT i.num, ${ckey} AS ckey FROM ${idx} i LEFT JOIN ${raw} r ON r.part=i.part AND r.seq=i.seq) GROUP BY ckey`);
+    await this.run(`INSERT INTO packets SELECT * FROM (SELECT ${item}::BIGINT*4294967296 + i.num AS id, ${item} AS item, i.num, i.ts, i.len, i.caplen, i.part, i.seq, i.off, i.flag, r.seq IS NOT NULL AS decoded, ck.c AS conv,
+      ${a("src")} AS src, ${a("dst")} AS dst, ${port("srcport")} AS sport, ${port("dstport")} AS dport, ${select}
+      FROM ${idx} i LEFT JOIN ${raw} r ON r.part=i.part AND r.seq=i.seq JOIN ck ON ck.ckey=(${ckey})) ORDER BY ts, id`);
+    await this.run(`DROP TABLE ck`);
     for (const f of FIELDS) {
+      if (f.type === "flag") continue;
       await this.run(`INSERT INTO more SELECT ${item}::BIGINT*4294967296 + i.num, '${f.field}', unnest(string_split(r.${f.column}, ${S}))
         FROM (SELECT part, seq, ${f.column} FROM ${raw} WHERE contains(${f.column}, ${S})) r JOIN ${idx} i ON r.part=i.part AND r.seq=i.seq`);
     }
+    // The decoder writes "(request in 321)" with the part's own count. Put the original packet number there,
+    // unless the words come from the traffic itself.
+    const R = quote(LOCAL_REF);
+    await this.run(`UPDATE packets SET col_info = replace(col_info, m.said, m.kind || m.num) FROM (
+      SELECT x.id, x.said, x.kind, t.num FROM (SELECT id, part, regexp_extract(col_info, ${R}, 0) said, regexp_extract(col_info, ${R}, 1) kind, TRY_CAST(regexp_extract(col_info, ${R}, 2) AS INTEGER) seq
+        FROM packets WHERE item=${item} AND regexp_matches(col_info, ${R}) AND NOT contains(COALESCE(http_request_uri,'') || COALESCE(dns_qry_name,'') || COALESCE(ftp_request_arg,''), regexp_extract(col_info, ${R}, 0))) x
+      JOIN ${idx} t ON t.part=x.part AND t.seq=x.seq) m WHERE packets.id=m.id`);
     await this.run(`DROP TABLE ${raw}`);
     await this.run(`DROP TABLE ${idx}`);
-  }
-
-  /** Puts all packets in time order and gives every conversation a number of its own. */
-  async finish() {
-    await this.run(`CREATE OR REPLACE TABLE ck AS SELECT ckey, row_number() OVER (ORDER BY min(ts), min(id))::INTEGER AS c FROM packets GROUP BY ckey`);
-    await this.run(`CREATE OR REPLACE TABLE packets2 AS SELECT p.* REPLACE (ck.c AS conv) FROM packets p JOIN ck USING (ckey) ORDER BY p.ts, p.id`);
-    await this.run(`DROP TABLE ck`);
-    await this.run(`DROP TABLE packets`);
-    await this.run(`ALTER TABLE packets2 RENAME TO packets`);
-    await this.run(`CHECKPOINT`);
   }
 }
 

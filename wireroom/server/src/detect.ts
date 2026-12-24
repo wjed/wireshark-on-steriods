@@ -55,7 +55,9 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
     const r = g[0], letter = c.letterOf(r.item);
     const others = (await f.one<{ n: number }>(`SELECT count(DISTINCT a)::INTEGER n FROM convs WHERE item=${r.item} AND b=${quote(r.b)}`)).n;
     const common = others >= L.manyDevices;
-    const every = spell(Math.round(r.med / 1e9)), give = Math.max(1, Math.round((r.hi - r.lo) / 2e9));
+    const give = Math.max(1, Math.round((r.hi - r.lo) / 2e9)), gap = Math.round(r.med / 1e9), minutes = Math.round(gap / 60) * 60;
+    // Say "5 minutes" for 299 seconds if the gaps vary by more than that anyway. The exact value is in the facts.
+    const every = spell(minutes && Math.abs(gap - minutes) <= give / 2 ? minutes : gap);
     for (const x of common ? [r] : g) {
       const who = common ? "" : x.a;
       const conns = common ? g.reduce((s, y) => s + y.n, 0) : x.n;
@@ -67,7 +69,7 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
         limit: `At least ${L.checkinConnections} connections, with ${L.checkinRegular * 100}% of the gaps within ${L.checkinSpread * 100}% of the usual gap.`,
         innocent: "Software updaters, mail programs and monitoring tools also call home on a timer.",
         why: common ? [`${others} machines contact this server in the same way, which fits ordinary software rather than one infected machine.`] : [others === 1 ? "No other machine in this capture contacts this server." : `Only ${others} machines in this capture contact this server.`],
-        facts: [{ label: "Connections", value: count(conns) }, { label: "Usual gap", value: every }, { label: "Regular gaps", value: `${Math.round(x.regular * 100)}%` }, { label: "Machines contacting this server", value: count(others), filter: `wr.item == "${letter}" && ip.dst == ${r.b}` }],
+        facts: [{ label: "Connections", value: count(conns) }, { label: "Usual gap", value: `${gap} seconds` }, { label: "Regular gaps", value: `${Math.round(x.regular * 100)}%` }, { label: "Machines contacting this server", value: count(others), filter: `wr.item == "${letter}" && ip.dst == ${r.b}` }],
         filter: `wr.item == "${letter}"${who ? ` && ip.addr == ${who}` : ""} && ip.addr == ${r.b} && tcp.port == ${r.bport}`.replace("tcp.port", (await f.one<{ p: string }>(`SELECT any_value(proto) p FROM convs WHERE item=${r.item} AND b=${quote(r.b)} AND bport=${r.bport}`)).p + ".port"),
         data: { gap: r.med / 1e9, give, n: conns, machines: g.length, server: r.b, port: r.bport },
       });

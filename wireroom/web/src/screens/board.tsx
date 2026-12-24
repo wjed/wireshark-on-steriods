@@ -20,7 +20,7 @@ function Item({ i }: { i: any }) {
   const { boot, caseId, role, live, receiving, reload } = useShared();
   const current = boot.stages.find((s: string) => !i.stages[s]);
   const detail = (s: string) => {
-    if (i.stages[s]) return s === "verified" ? "copy matches" : s === "processed" ? `${num(i.split?.kept)} packets` : local(i.stages[s]).slice(5);
+    if (i.stages[s]) return s === "verified" ? "copy matches" : s === "processed" ? `${num(i.split?.kept)} packets` : local(i.stages[s]).slice(11) + " UTC";
     if (i.duplicateOf) return s === "processed" ? `same as item ${i.duplicateOf}` : "";
     if (s !== current) return "";
     if (i.status === "receiving") { const r = receiving[i.letter]; return r ? `${r.phase}: ${Math.round((r.done / Math.max(1, r.size)) * 100)}%` : "receiving"; }
