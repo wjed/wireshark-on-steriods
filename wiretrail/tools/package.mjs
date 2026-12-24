@@ -1,5 +1,5 @@
-// Puts everything Wiretrail.exe needs into one folder and one zip file. Wireshark itself is not included:
-// it has to be installed on the PC. Zeek is included if WIRETRAIL_ZEEK or ../../zeek holds a build of it.
+// Puts everything Wiretrail.exe needs into one folder and one zip file. Wireshark's command line decoder is
+// taken from the Wireshark installed on this PC (or from WIRETRAIL_ENGINE), without the programs that record traffic. Zeek is included if WIRETRAIL_ZEEK or ../../zeek holds a build of it.
 //   node tools/package.mjs <folder to put it in>
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { spawnSync } from "node:child_process";
@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { copyEngine } from "./engine.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), ".."), name = JSON.parse(fs.readFileSync(path.join(root, "brand", "brand.json"), "utf8")).name, version = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
 const base = path.resolve(process.argv[2] ?? path.join(root, "..", "..", "wiretrail-release")), out = path.join(base, name), zip = path.join(base, `${name}-${version}-windows-x64.zip`);
@@ -16,7 +17,7 @@ fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 const copy = (from, to = from, filter = () => true) => fs.cpSync(path.isAbsolute(from) ? from : path.join(root, from), path.join(out, to), { recursive: true, filter });
 for (const f of [`${name}.exe`, "README.md", "package.json", "brand", "policy", "docs", "samples", "zeek"]) copy(f);
-copy("dist", "dist", (f) => !/tests\.mjs|\.map$/.test(f));
+for (const f of ["server.mjs", "split-worker.mjs", "flow-worker.mjs", "cli.mjs", "web"]) copy(`dist/${f}`);
 for (const m of ["@duckdb/node-api", "@duckdb/node-bindings", "@duckdb/node-bindings-win32-x64", "detect-libc"]) copy(`node_modules/${m}`);
 fs.mkdirSync(path.join(out, "runtime"));
 fs.copyFileSync(process.execPath, path.join(out, "runtime", "node.exe"));
@@ -41,7 +42,24 @@ if (zeek && source && fs.existsSync(path.join(source, "COPYING"))) {
   fs.cpSync(path.join(zeek, "share", "zeek"), path.join(out, "zeek-engine", "share", "zeek"), { recursive: true });
   for (const f of ["COPYING", "COPYING-3rdparty"]) if (fs.existsSync(path.join(source, f))) fs.copyFileSync(path.join(source, f), path.join(lic, `zeek-${f}.txt`));
 } else console.log("Without Zeek. To include it, set WIRETRAIL_ZEEK to a build of it and ZEEK_SOURCE to its source, for the license.");
-fs.writeFileSync(path.join(out, "Read me first.txt"), `${name} ${version}\r\n\r\n1. Install Wireshark 4.6 or later from https://www.wireshark.org if it is not on this PC.\r\n2. Double-click ${name}.exe. Windows may warn that it does not know the program, because it is not signed.\r\n3. Choose a sample, or drop a capture on the window.\r\n\r\nWhat you open is kept in %LOCALAPPDATA%\\Wiretrail. To keep it elsewhere, write a line WIRETRAIL_DATA=D:\\somewhere into a file settings.ini next to the program.\r\n\r\nDemonstration software. Not affiliated with or endorsed by any government agency, the Wireshark Foundation or the Zeek project.\r\nThe source is at https://github.com/wjed/wireshark-on-steriods, folder wiretrail, under the GNU General Public License, version 2 or later.\r\n`);
+
+// The decoder. Its libraries need Microsoft's C++ runtime, which a PC without Wireshark may not have.
+const engine = process.env.WIRETRAIL_ENGINE ?? "C:\\Program Files\\Wireshark", vs = "C:\\Program Files\\Microsoft Visual Studio\\2022";
+const redist = process.env.VCREDIST_DIR ?? (fs.existsSync(vs) ? fs.readdirSync(vs).flatMap((e) => { const d = path.join(vs, e, "VC", "Redist", "MSVC"); return fs.existsSync(d) ? fs.readdirSync(d).map((v) => path.join(d, v, "x64", "Microsoft.VC143.CRT")) : []; }).find((d) => fs.existsSync(d)) : "");
+const { missing } = copyEngine(engine, path.join(out, "engine"), redist);
+if (missing.length) { console.error(`The C++ runtime is missing (${missing.join(", ")}). Set VCREDIST_DIR to its folder.`); process.exit(1); }
+const engineVersion = /(\d+\.\d+\.\d+)/.exec(spawnSync(path.join(out, "engine", "tshark.exe"), ["-v"], { encoding: "utf8" }).stdout)[1];
+fs.writeFileSync(path.join(lic, "wireshark.txt"), `The folder "engine" holds tshark, sharkd and editcap from Wireshark ${engineVersion}, unchanged, with the libraries they need.
+Wireshark is free software under the GNU General Public License, version 2 or later. The text is in engine/COPYING.txt.
+Copyright 1998-2025 Gerald Combs <gerald@wireshark.org> and contributors.
+
+Source code: wireshark-${engineVersion}.tar.xz, offered at the same place as this program, and at
+https://www.wireshark.org/download/src/all-versions/wireshark-${engineVersion}.tar.xz
+The libraries, among them GLib, GnuTLS, Libgcrypt, Nettle and GMP, are the builds that the Wireshark project uses.
+It offers them, with their sources, at https://dev-libs.wireshark.org/windows/packages/
+The files vcruntime140.dll, vcruntime140_1.dll and msvcp140.dll are Microsoft's C++ runtime, redistributed unchanged.
+`);
+fs.writeFileSync(path.join(out, "Read me first.txt"), `${name} ${version}\r\n\r\n1. Unpack the whole folder.\r\n2. Double-click ${name}.exe. Windows may warn that it does not know the program, because it is not signed.\r\n3. Choose a sample, or drop a capture on the window.\r\n\r\nWhat you open is kept in %LOCALAPPDATA%\\Wiretrail. To keep it elsewhere, write a line WIRETRAIL_DATA=D:\\somewhere into a file settings.ini next to the program.\r\n\r\nDemonstration software. Not affiliated with or endorsed by any government agency, the Wireshark Foundation or the Zeek project.\r\nThe source is at https://github.com/wjed/wireshark-on-steriods, folder wiretrail, under the GNU General Public License, version 2 or later.\r\n`);
 
 fs.rmSync(zip, { force: true });
 const r = spawnSync(path.join(process.env.SystemRoot, "System32", "tar.exe"), ["-a", "-c", "-f", zip, "-C", base, name], { stdio: "inherit" });

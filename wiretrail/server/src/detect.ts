@@ -13,7 +13,7 @@ export const LIMITS = {
   uploadBytes: 5_000_000, uploadTimes: 10, baselineDays: 3, repeatDays: 3, repeatSpread: 0.25,
   dnsNames: 50, dnsLength: 30, dnsRandom: 3.3,
   scanTargets: 100, scanFailed: 0.7, scanPause: 1800,
-  sameFileBytes: 100_000, nearSeconds: 60, afterDownload: 3600,
+  sameFileBytes: 100_000, nearSeconds: 60, afterDownload: 3600, messageLength: 10, updateDevices: 3, accountNear: 1800,
 };
 
 export type Severity = "serious" | "notable" | "low";
@@ -26,7 +26,7 @@ export interface Found { files: FileFact[]; calls: CallFact[]; accounts: Account
 
 export const DETECTORS: Record<string, string> = {
   checkin: "Regular check-ins", upload: "Unusual upload", dns: "Data hidden in DNS", scan: "Port scan", password: "Password in the clear", program: "Program download",
-  samefile: "Same file again", call: "Phone call", newserver: "Server never seen before", near: "Contact at the same moment", sameconn: "One connection, two captures", formfile: "File sent by web form",
+  samefile: "Same file again", call: "Phone call", newserver: "Server never seen before", near: "Contact at the same moment", sameconn: "One connection, two captures", formfile: "File sent by web form", message: "Message sent by web form",
 };
 /** How the MITRE ATT&CK catalog names such behavior, if it was an attack. A number to look up, not a verdict. */
 export const TECHNIQUES: Record<string, [string, string][]> = {
@@ -56,10 +56,25 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
     FROM m JOIN s USING (item,a,b,bport) GROUP BY 1,2,3,4 HAVING regular >= ${L.checkinRegular} AND any_value(m.med) BETWEEN ${L.checkinMin}e9 AND ${L.checkinMax}e9`);
   const groups = new Map<string, any[]>();
   for (const r of beats) { const k = `${r.item}/${r.b}/${r.bport}`; groups.set(k, [...(groups.get(k) ?? []), r]); }
+  const sameRequest = new Set<string>();
   for (const g of groups.values()) {
     const r = g[0], letter = c.letterOf(r.item);
     const others = (await f.one<{ n: number }>(`SELECT count(DISTINCT a)::INTEGER n FROM convs WHERE item=${r.item} AND b=${quote(r.b)}`)).n;
-    const common = others >= L.manyDevices;
+    // In a small office five devices never come together. There, three that make up a third of the network say the same.
+    const crowd = (await f.one<{ n: number }>(`SELECT count(*)::INTEGER n FROM hosts WHERE item=${r.item} AND local AND ${isPrivate("ip")}`)).n, enough = Math.min(L.manyDevices, Math.max(3, Math.ceil(crowd / 3)));
+    // One service often has many addresses. Devices that send the same request to different ones run the same software.
+    const path = (await f.one<{ u: string | null }>(`SELECT mode(split_part(http_request_uri, '?', 1)) u FROM packets WHERE item=${r.item} AND dst=${quote(r.b)} AND http_request_uri IS NOT NULL AND http_request_method IS NOT NULL`)).u ?? "";
+    const kin = path.length > 3 ? await f.one<{ n: number; servers: number }>(`SELECT count(DISTINCT src)::INTEGER n, count(DISTINCT dst)::INTEGER servers FROM packets WHERE item=${r.item} AND http_request_method IS NOT NULL AND split_part(http_request_uri, '?', 1)=${quote(path)}`) : { n: 0, servers: 0 };
+    if (others < enough && kin.n >= enough) {
+      if (sameRequest.has(`${r.item}${path}`)) continue;
+      sameRequest.add(`${r.item}${path}`);
+      await add({ detector: "checkin", severity: "low", item: letter, who: "", other: "", start: r.t0, end: r.t1, title: `${kin.n} machines send ${path} to ${plural(kin.servers, "server")} on a timer`,
+        sentence: `${kin.n} machines on this network send the same request, ${path}, to ${plural(kin.servers, "server")}. At least one of them does so every ${spell(Math.round(r.med / 1e9))}.`, limit: `At least ${L.checkinConnections} connections, with ${L.checkinRegular * 100}% of the gaps within ${L.checkinSpread * 100}% of the usual gap, and the same request from ${enough} machines or more.`,
+        innocent: "Software that is installed on every computer asks its maker for news on a timer.", why: ["Several machines do the same, which fits ordinary software rather than one infected machine. Malware on several machines would look the same."], facts: [{ label: "Machines", value: count(kin.n) }, { label: "Servers", value: count(kin.servers) }],
+        filter: `wr.item == "${letter}" && http.request.uri contains ${JSON.stringify(path)}`, data: { path } });
+      continue;
+    }
+    const mailbox = MAIL_PORTS.has(r.bport), common = others >= enough || mailbox;
     const give = Math.max(1, Math.round((r.hi - r.lo) / 2e9)), gap = Math.round(r.med / 1e9), minutes = Math.round(gap / 60) * 60;
     // Say "5 minutes" for 299 seconds if the gaps vary by more than that anyway. The exact value is in the facts.
     const every = spell(minutes && Math.abs(gap - minutes) <= give / 2 ? minutes : gap);
@@ -71,12 +86,12 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
       const conns = common ? g.reduce((s, y) => s + y.n, 0) : x.n;
       await add({
         detector: "checkin", severity: common ? "low" : "serious", extra: common ? 0 : Math.min(30, x.n / 50), item: letter, who, other: r.b, start: x.t0, end: x.t1,
-        title: common ? `${g.length} machines check in with ${name(r.item, r.b)}` : `${name(r.item, x.a)} checks in with ${name(r.item, r.b)} every ${every}`,
-        sentence: common ? `${g.length} machines each contact ${label(r.item, r.b)} about every ${every}, ${count(conns)} times in all.`
+        title: common ? `${g.length === 1 ? "One machine checks" : `${g.length} machines check`} in with ${name(r.item, r.b)}` : `${name(r.item, x.a)} checks in with ${name(r.item, r.b)} every ${every}`,
+        sentence: common ? `${g.length === 1 ? label(r.item, r.a) : `${g.length} machines`} ${g.length === 1 ? "contacts" : "each contact"} ${label(r.item, r.b)} about every ${every}, ${count(conns)} times in all.`
           : `${label(r.item, x.a)} contacted ${label(r.item, r.b)} ${count(x.n)} times, every ${every}, give or take ${plural(give, "second")}.${pause}`,
         limit: `At least ${L.checkinConnections} connections, with ${L.checkinRegular * 100}% of the gaps within ${L.checkinSpread * 100}% of the usual gap.`,
         innocent: "Software updaters, mail programs and monitoring tools also call home on a timer.",
-        why: common ? [`${others} machines contact this server in the same way, which fits ordinary software rather than one infected machine.`] : [others === 1 ? "No other machine in this capture contacts this server." : `Only ${others} machines in this capture contact this server.`],
+        why: mailbox ? [`Port ${r.bport} is for mail. Mail programs look for new messages on a timer.`] : common ? [`${others} machines contact this server in the same way, which fits ordinary software rather than one infected machine.`] : [others === 1 ? "No other machine in this capture contacts this server." : `Only ${others} machines in this capture contact this server.`],
         facts: [{ label: "Connections", value: count(conns) }, { label: "Usual gap", value: `${gap} seconds` }, { label: "Gaps close to the usual one", value: `${(Math.floor(x.regular * 1000) / 10).toFixed(1)}%` }, ...(longest ? [{ label: "Longest pause", value: `${length}, ${clock(longest.a)} to ${clock(longest.b)}` }] : []), { label: "Machines contacting this server", value: count(others), filter: `wr.item == "${letter}" && ip.dst == ${r.b}` }],
         filter: `wr.item == "${letter}"${who ? ` && ip.addr == ${who}` : ""} && ip.addr == ${r.b} && tcp.port == ${r.bport}`.replace("tcp.port", (await f.one<{ p: string }>(`SELECT any_value(proto) p FROM convs WHERE item=${r.item} AND b=${quote(r.b)} AND bport=${r.bport}`)).p + ".port"),
         data: { print: common ? null : (await f.one<{ j: string | null }>(`SELECT any_value(ja4) j FROM convs WHERE item=${x.item} AND a=${quote(x.a)} AND b=${quote(x.b)} AND ja4 IS NOT NULL`)).j, pause: longest ? { from: longest.a, to: longest.b, length } : null, gap: r.med / 1e9, give, n: conns, machines: g.length, server: r.b, port: r.bport },
@@ -188,17 +203,27 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
   }
 
   // Program downloads --------------------------------------------------------------------------
-  for (const x of found.files.filter((v) => v.program)) {
-    const item = c.names.item(x.item)!;
+  // One alert for each device and server. A server that hands programs to several devices is told once, for all of them.
+  const loads = found.files.filter((v) => v.program).map((x) => ({ x, zone: zone(x.host) || x.from, later: out.find((a) => a.detector === "checkin" && a.severity !== "low" && a.item === x.item && a.who === x.to && BigInt(a.start) > BigInt(x.ts) && BigInt(a.start) - BigInt(x.ts) < BigInt(L.afterDownload) * 1_000_000_000n) }));
+  const takers = new Map<string, Set<string>>();
+  for (const l of loads) takers.set(l.zone, (takers.get(l.zone) ?? new Set()).add(`${l.x.item}/${l.x.to}`));
+  for (const l of loads) if (takers.get(l.zone)!.size >= L.updateDevices) l.later = undefined;
+  const batches = new Map<string, typeof loads>();
+  for (const l of loads) { const k = l.later ? `${l.x.id}` : takers.get(l.zone)!.size >= L.updateDevices ? l.zone : `${l.zone}/${l.x.item}/${l.x.to}`; batches.set(k, [...(batches.get(k) ?? []), l]); }
+  for (const list of batches.values()) {
+    const { x, later, zone: from } = list[0], item = c.names.item(x.item)!, shared = !later && takers.get(from)!.size >= L.updateDevices, names = [...new Set(list.map((l) => l.x.name))], several = names.length > 1;
     const seen = await f.one<{ n: number }>(`SELECT count(DISTINCT dst)::INTEGER n FROM packets WHERE src=${quote(x.from)}`);
-    const later = out.find((a) => a.detector === "checkin" && a.item === x.item && a.who === x.to && BigInt(a.start) > BigInt(x.ts) && BigInt(a.start) - BigInt(x.ts) < BigInt(L.afterDownload) * 1_000_000_000n);
-    if (seen.n >= L.manyDevices) continue;
+    if (seen.n >= L.manyDevices && !shared) continue;
     await add({
-      detector: "program", severity: later ? "serious" : "notable", extra: later ? 20 : 0, item: x.item, who: x.to, other: x.from, start: x.ts, end: x.ts, title: `${name(item, x.to)} downloaded ${x.name}`,
-      sentence: `${label(item, x.to)} downloaded the program ${x.name} (${mb(x.size)}) from ${x.host || x.from}, without encryption.${later ? ` ${spell(Number(BigInt(later.start) - BigInt(x.ts)) / 1e9)} later it began to check in with ${later.otherName}.` : ""}`,
-      limit: `A file that is a program, from a server that fewer than ${L.manyDevices} machines used.`, innocent: "People install software for work. Compare the file's hash with the publisher's.",
-      why: [seen.n === 1 ? "No other machine in the case used this server." : `Only ${seen.n} machines used this server.`, ...(later ? ["The same machine started regular check-ins with an outside server shortly after."] : [])],
-      facts: [{ label: "File", value: x.name }, { label: "Size", value: `${count(x.size)} bytes` }, { label: "SHA-256", value: x.sha256 }], filter: x.filter, data: { sha256: x.sha256, file: x.id, host: x.host, then: later?.id },
+      detector: "program", severity: later ? "serious" : shared ? "low" : "notable", extra: later ? 20 : 0, item: x.item, who: shared ? "" : x.to, other: shared ? "" : x.from, start: x.ts, end: list[list.length - 1].x.ts,
+      title: shared ? `${takers.get(from)!.size} devices downloaded programs from ${from}` : several ? `${name(item, x.to)} downloaded ${names.length} programs from ${from}` : `${name(item, x.to)} downloaded ${x.name}`,
+      sentence: shared ? `${takers.get(from)!.size} devices downloaded ${plural(names.length, "program")} from ${from}, without encryption: ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}.`
+        : several ? `${label(item, x.to)} downloaded ${names.length} programs from ${from}, without encryption: ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}.`
+        : `${label(item, x.to)} downloaded the program ${x.name} (${mb(x.size)}) from ${x.host || x.from}, without encryption.${later ? ` ${spell(Number(BigInt(later.start) - BigInt(x.ts)) / 1e9)} later it began to check in with ${later.otherName}.` : ""}`,
+      limit: `A file that is a program, from a server that fewer than ${L.manyDevices} machines used. If ${L.updateDevices} devices or more got programs from the same place, it is told once and ranks low.`, innocent: "People install software for work, and programs update themselves. Compare the file's hash with the publisher's.",
+      why: shared ? ["Several devices fetching programs from one place fits ordinary updates. An attacker who reached several devices would look the same, so compare the hashes."] : [seen.n === 1 ? "No other machine in the case used this server." : `Only ${seen.n} machines used this server.`, ...(later ? ["The same machine started regular check-ins with an outside server shortly after."] : [])],
+      facts: [...new Map(list.map((l) => [l.x.sha256, l.x])).values()].slice(0, 12).flatMap((y) => [{ label: "File", value: y.name, filter: y.filter }, { label: "Size", value: `${count(y.size)} bytes` }, { label: "SHA-256", value: y.sha256 }]),
+      filter: list.length === 1 ? x.filter : [...new Set(list.map((l) => l.x.filter))].slice(0, 60).map((y) => `(${y})`).join(" || "), data: { sha256: x.sha256, file: x.id, host: x.host, then: later?.id },
     });
   }
 
@@ -208,6 +233,8 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
   for (const [sha, list] of bySha) {
     if (new Set(list.map((x) => `${x.item}/${x.conv}`)).size < 2) continue;
     const items = [...new Set(list.map((x) => x.item))], x = list[0];
+    // A page fetched twice brings its pictures and scripts twice. That is what browsers do, not a file being passed on.
+    if (list.every((y) => y.via === "http" && !y.inside) && (new Set(list.map((y) => `${zone(y.host)}/${y.name}`)).size === 1 || list.every((y) => /^(image|font|text)\/|javascript|css/i.test(y.type)))) continue;
     await add({
       detector: "samefile", severity: items.length > 1 ? "serious" : "notable", extra: 5 * list.length, item: x.item, who: x.to, other: x.from, start: x.ts, end: list[list.length - 1].ts,
       title: `${x.name} was moved ${list.length} times`, sentence: `The same file, byte for byte, crossed the network ${list.length} times${items.length > 1 ? `, in evidence items ${items.join(", ")}` : ""}. Every copy has the SHA-256 hash ${sha.slice(0, 16)}...`,
@@ -221,6 +248,30 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
     const item = c.names.item(x.item)!;
     await add({ detector: "formfile", severity: "notable", extra: 8, item: x.item, who: x.from, other: x.to, start: x.ts, end: x.ts, title: `${name(item, x.from)} sent ${x.name} through ${x.host}`, sentence: `${label(item, x.from)} sent the file ${x.name} (${mb(x.size)}) through the web page ${x.host}${x.uri}.`,
       limit: "Any file attached to a web form that can be read.", innocent: "Attaching files to web mail is everyday work.", why: [], facts: [{ label: "SHA-256", value: x.sha256 }], filter: x.filter, data: { sha256: x.sha256, file: x.id } });
+  }
+
+  // Messages sent through a web page ---------------------------------------------------------------
+  const forms = await f.rows(`SELECT item, num, ts::VARCHAR ts, src, dst, http_host host, http_request_uri uri, COALESCE(http_user_agent,'') agent, urlencoded_form_key k, urlencoded_form_value v FROM packets
+    WHERE flag=0 AND urlencoded_form_key IS NOT NULL AND contains(urlencoded_form_value, '@') AND http_request_method='POST' ORDER BY id LIMIT 5000`);
+  for (const r of forms) {
+    const m = readMessage(String(r.k).split("\x1f"), String(r.v ?? "").split("\x1f"));
+    if (!m) continue;
+    const letter = c.letterOf(r.item), t = BigInt(r.ts), close = BigInt(L.accountNear) * 1_000_000_000n, hides = HIDES.test(r.host ?? "");
+    const known = found.accounts.filter((x) => x.item === letter && x.client === r.src && x.agent !== undefined && BigInt(x.ts) <= t + close && BigInt(x.until!) >= t - close);
+    const same = known.filter((x) => r.agent && x.agent === r.agent), rest = known.filter((x) => !same.includes(x) && !same.some((y) => y.user === x.user)), users = [...new Set(same.map((x) => x.user))];
+    const systems = (await f.rows<{ s: string }>(`SELECT DISTINCT regexp_extract(http_user_agent, '(Windows NT|Mac OS X|Android|iPhone|iPad|CrOS|Linux)', 1) s FROM packets WHERE item=${r.item} AND src=${quote(r.src)} AND http_user_agent IS NOT NULL`)).map((x) => x.s).filter(Boolean);
+    await add({
+      detector: "message", severity: m.to ? (hides ? "serious" : "notable") : "low", extra: m.to ? 20 : 0, item: letter, who: r.src, other: r.dst, start: r.ts, end: r.ts,
+      title: m.to ? `${name(r.item, r.src)} sent a message to ${m.to} through ${r.host}` : `${name(r.item, r.src)} filled in a contact form at ${r.host}`,
+      sentence: `${label(r.item, r.src)} wrote through the web page ${r.host}${m.to ? ` to ${m.to}` : ""}${m.from ? `, giving ${m.from} as the sender` : ""}${m.subject ? `, with the subject "${m.subject}"` : ""}. The text begins: "${m.text.length > 160 ? `${m.text.slice(0, 160)}...` : m.text}"${users.length ? ` The same browser on this device was signed in as ${users.join(" and ")} around that time.` : ""}`,
+      limit: `A web form with a mail address and a text of at least ${L.messageLength} characters that can be read. Accounts count if the browser named them within ${L.accountNear / 60} minutes.`,
+      innocent: "Contact forms, greeting cards and shared articles are sent this way every day.",
+      why: [...(hides && m.to ? ["The name of the website says that it hides the sender or removes the message."] : []), ...(users.length ? ["An account that is open in a browser shows which account was used on the device, not who sat at it."] : ["No account was seen in this browser around that time."]),
+        ...(systems.length > 1 ? [`Browsers on ${systems.join(", ").replace(/, ([^,]*)$/, " and $1").replace("Windows NT", "Windows").replace("Mac OS X", "macOS")} used this address. It may be one computer with a second system inside, or a router with several computers behind it.`] : [])],
+      facts: [...(m.to ? [{ label: "To", value: m.to }] : []), ...(m.from ? [{ label: "Sender as given", value: m.from }] : []), ...(m.subject ? [{ label: "Subject", value: m.subject }] : []), { label: "Text", value: m.text.slice(0, 1000) }, ...(r.agent ? [{ label: "Browser", value: r.agent, filter: `wr.item == "${letter}" && wr.src == ${JSON.stringify(r.src)} && http.user_agent == ${JSON.stringify(r.agent)}` }] : []),
+        ...same.slice(0, 5).map((x) => ({ label: "Account in this browser", value: `${x.user}, at ${x.host}, ${clock(x.ts)} to ${clock(x.until!)}`, filter: x.filter })), ...rest.slice(0, 5).map((x) => ({ label: "Account in another browser", value: `${x.user}, at ${x.host}, ${clock(x.ts)} to ${clock(x.until!)}`, filter: x.filter }))],
+      filter: `wr.item == "${letter}" && frame.number == ${r.num}`, data: { to: m.to, host: r.host, uri: r.uri, user: users.length === 1 ? users[0] : undefined, accounts: users },
+    });
   }
 
   // Phone calls ----------------------------------------------------------------------------------
@@ -272,6 +323,29 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
       filter: `wr.item == "${letter}" && ip.addr == ${r.a} && ip.addr == ${r.b}`, data: {} });
   }
   return out.sort((a, b) => b.rank - a.rank || (BigInt(a.start) < BigInt(b.start) ? -1 : 1));
+}
+
+const MAIL_PORTS = new Set([25, 110, 143, 465, 587, 993, 995]);
+/** The part of a server name that one owner has. Good enough to group, not to accuse. */
+const zone = (h: string) => (/^[\d.]+$|:/.test(h) || !h ? h : h.split(".").slice(/\.(co|com|net|org|ac|gov|edu)\.[a-z]{2}$/i.test(h) ? -3 : -2).join("."));
+
+/** Services that say in their own name what they are for. */
+const HIDES = /anonym|self-?destruct|destruct|privnote|fake-?mail|temp-?mail|guerrilla|deadfake|emkei/i;
+const MAIL = /^[^\s@,;<>]+@[^\s@,;<>]+\.[a-z]{2,}$/i;
+
+/** Finds a written message among the fields of a web form. Null if the form is something else, such as a search or a login. */
+export function readMessage(keys: string[], values: string[]): { to: string; from: string; subject: string; text: string } | null {
+  if (keys.some((k) => /^(password|passwd|pass|pwd)$/i.test(k))) return null;
+  const at = (re: RegExp, ok: (v: string) => boolean = (v) => v !== "") => { const i = keys.findIndex((k, n) => re.test(k) && ok(clean(values[n] ?? ""))); return i < 0 ? "" : clean(values[i]); };
+  const clean = (v: string) => v.replace(/\\r|\\n|\\t|\s/g, " ").replace(/\\(["\\])/g, "$1").replace(/ +/g, " ").trim(), mail = (v: string) => MAIL.test(v);
+  const text = at(/^(message|msg|body|text|comments?|content|mail_?(body|text)|email_?body|note)$/i, (v) => v.length >= LIMITS.messageLength);
+  if (!text) return null;
+  const from = at(/^(from|sender|from_?(email|address|name)|your_?(email|name|address)|reply_?to)$/i), hasSender = keys.some((k) => /^(from|sender|from_?(email|address)|your_?email)$/i.test(k));
+  // "email" alone is usually the writer's own address. It is the recipient's only if the form asks for a sender as well.
+  const to = at(/^(to|recipients?|rcpt|mail_?to|send_?to|to_?(email|address)|friends?_?(e?mail)?)$/i, mail) || (hasSender ? at(/^e?-?mail$/i, mail) : "");
+  const own = from || at(/^e?-?mail(_?address)?$/i, mail);
+  if (!to && !mail(own)) return null;
+  return { to, from: own === to ? "" : own, subject: at(/^(subject|title|topic|betreff)$/i), text };
 }
 
 /** Average information per character over all names, in bits. Random base32 text has 5, words about 3. */

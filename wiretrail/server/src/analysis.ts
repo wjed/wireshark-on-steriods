@@ -19,7 +19,7 @@ export interface FileFact {
   from: string; to: string; ts: string; inside: string; program: boolean; filter: string;
 }
 export interface CallFact { id: string; item: string; from: string; to: string; ts: string; seconds: number; answered: boolean; audio: string; streams: number; filter: string; caller: string; callId: string; end: string }
-export interface AccountFact { item: string; service: string; user: string; host: string; client: string; num: number; ts: string; clear: boolean; secretLength: number; filter: string }
+export interface AccountFact { item: string; service: string; user: string; host: string; client: string; num: number; ts: string; clear: boolean; secretLength: number; filter: string; /** For accounts named in a cookie: the browser that sent it, and when it did so last. */ agent?: string; until?: string }
 export interface Analysis {
   version: number; at: string; files: FileFact[]; calls: CallFact[]; accounts: AccountFact[]; alerts: Alert[]; matches: Match[]; links: Links; story: StoryEvent[]; notes: string[]; seconds: Record<string, number>;
 }
@@ -62,7 +62,7 @@ async function tables(c: Case) {
   await run(`CREATE OR REPLACE TABLE ipnames AS
     SELECT item, dns_a ip, dns_qry_name AS name, 'DNS answer' how, min(num) num, count(*)::INTEGER n FROM packets WHERE dns_a IS NOT NULL AND dns_flags_response=1 GROUP BY 1,2,3
     UNION ALL SELECT item, dst, CASE WHEN NOT starts_with(http_host, '[') THEN split_part(http_host, ':', 1) END, 'web request', min(num), count(*)::INTEGER FROM packets WHERE http_host IS NOT NULL GROUP BY 1,2,3
-    UNION ALL SELECT item, dst, tls_handshake_extensions_server_name, 'TLS handshake', min(num), count(*)::INTEGER FROM packets WHERE tls_handshake_extensions_server_name IS NOT NULL GROUP BY 1,2,3`);
+    UNION ALL SELECT item, dst, name, 'TLS handshake', min(num), count(*)::INTEGER FROM (SELECT item, dst, num, unnest(string_split(tls_handshake_extensions_server_name, chr(31))) AS name FROM packets WHERE tls_handshake_extensions_server_name IS NOT NULL) GROUP BY 1,2,3`);
   await run(`DELETE FROM ipnames WHERE name IS NULL OR name = ''`);
   // A hardware address that speaks for many network addresses is a router, not a device.
   await run(`CREATE OR REPLACE TABLE macs AS SELECT item, eth_src mac, count(DISTINCT src)::INTEGER addresses, count(DISTINCT src) > 4 AS router, min(ts) t0, max(ts) t1, count(*)::INTEGER packets FROM packets WHERE eth_src IS NOT NULL GROUP BY 1,2`);
@@ -90,6 +90,15 @@ export async function hostNames(c: Case): Promise<(item: number, ip: string) => 
 }
 
 const PROGRAM = /\.(exe|msi|dll|scr|ps1|bat|cmd|com|jar|js|vbs|hta|apk)$/i;
+/** Whether a recovered file is a program. Every web page brings scripts, and old web servers answer from addresses that end in .dll, .com or .exe. Neither is a download. */
+export function isProgram(name: string, data: Buffer, web: boolean, named: boolean): boolean {
+  if (data.subarray(0, 2).toString("latin1") === "MZ") return true;
+  if (!PROGRAM.test(name)) return false;
+  if (!web) return true;
+  if (/\.js$/i.test(name)) return named;       // only if the server sent it as a file to save
+  const head = data.subarray(0, 400).toString("latin1").trimStart();
+  return !/^(<|GIF8|\x89PNG|\xff\xd8\xff|\{|\[|(var|function|document|window)\b)/i.test(head) && !/\.com$/i.test(name);
+}
 const MAX_OBJECT = 200e6;
 
 /** Recovers files from web, FTP, Windows share and TFTP traffic and hashes them. Nothing recovered is ever opened. */
@@ -131,9 +140,10 @@ async function recoverFiles(c: Case, notes: string[]): Promise<FileFact[]> {
             const sha256 = crypto.createHash("sha256").update(f.data).digest("hex");
             const stored = path.join(dir, sha256);
             if (!fs.existsSync(stored)) fs.writeFileSync(stored, f.data);
-            if (!f.name && job.kind === "http") name = (await headerName(s, o.pkt)) || name;
+            const given = !f.name && job.kind === "http" ? await headerName(s, o.pkt) : "";
+            if (given) name = given;
             const label = f.name || name || "(no name)";
-            out.push({ ...base, id: `${item.letter}-${num}-${sha256.slice(0, 8)}`, name: label, size: f.data.length, sha256, type: f.inside ? "form upload" : o.type || kindOf(f.data), inside: f.inside, program: PROGRAM.test(label) || f.data.subarray(0, 2).toString("latin1") === "MZ" });
+            out.push({ ...base, id: `${item.letter}-${num}-${sha256.slice(0, 8)}`, name: label, size: f.data.length, sha256, type: f.inside ? "form upload" : o.type || kindOf(f.data), inside: f.inside, program: isProgram(label, f.data, job.kind === "http" && !f.inside, !!given) });
           }
         }
       });
@@ -238,6 +248,8 @@ function mixWav(tracks: Buffer[]): Buffer | null {
   return Buffer.concat([h, body]);
 }
 
+const COOKIE_MAIL = "[A-Za-z0-9._+-]{2,64}(?:@|%40)[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,10}";
+
 async function findAccounts(c: Case): Promise<AccountFact[]> {
   const out: AccountFact[] = [];
   const add = (r: any, service: string, user: string, clear: boolean, secret: number, test: string) =>
@@ -261,6 +273,15 @@ async function findAccounts(c: Case): Promise<AccountFact[]> {
   for (const r of mail) add(r, "Email", String(r.u).replace(/^.*<([^>]+)>.*$/, "$1"), false, 0, `imf && frame.number == ${r.num}`);
   const krb = await c.facts.rows(`SELECT item, kerberos_cnamestring u, min(num) num, min(ts)::VARCHAR ts, arg_min(src, num) src, arg_min(dst, num) dst FROM packets WHERE kerberos_cnamestring IS NOT NULL GROUP BY 1,2`);
   for (const r of krb) add(r, "Kerberos", r.u, false, 0, `kerberos && frame.number == ${r.num}`);
+  // Many websites keep the mail address of the signed-in account in a cookie, and the browser repeats it with every request.
+  const web = await c.facts.rows(`WITH m AS (SELECT item, num, ts, src, dst, http_host, COALESCE(http_user_agent,'') agent, unnest(regexp_extract_all(replace(http_cookie, '%22', ' '), ${quote(COOKIE_MAIL)})) raw
+      FROM packets WHERE flag=0 AND http_cookie IS NOT NULL AND (contains(http_cookie, '@') OR contains(http_cookie, '%40')))
+    SELECT item, src, agent, raw, arg_min(dst, num) dst, mode(http_host) host, min(num) num, min(ts)::VARCHAR ts, max(ts)::VARCHAR until FROM m GROUP BY 1,2,3,4 ORDER BY min(num) LIMIT 2000`);
+  for (const r of web) {
+    if (/\.(png|jpe?g|gif|css|js|html?)$/i.test(r.raw)) continue;
+    add(r, "Web account", r.raw.replace(/%40/i, "@").toLowerCase(), false, 0, `${r.src.includes(":") ? "ipv6" : "ip"}.src == ${r.src} && http.cookie contains ${JSON.stringify(r.raw)}${r.agent ? ` && http.user_agent == ${JSON.stringify(r.agent)}` : ""}`);
+    Object.assign(out[out.length - 1], { agent: r.agent, until: r.until });
+  }
   return out;
 }
 

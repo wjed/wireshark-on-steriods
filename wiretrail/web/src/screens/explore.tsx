@@ -5,6 +5,7 @@ import { both, download, get, num, pk, qs, send, text, useRoute, useShared, utc 
 import { COLORIZE, COPY, FILTER_MENUS, FOLLOW, run, TIMES, useCommands, type Command, type Entry } from "../commands.ts";
 import { ContextMenu } from "../menus.tsx";
 import { Empty, itemColor, PinDialog, type PinWhat } from "../ui.tsx";
+import { Early } from "./early.tsx";
 import { Detail, PacketWindow, type Subject } from "./detail.tsx";
 import { FilterBox } from "./filterbox.tsx";
 import { Icon, Tool } from "./icons.tsx";
@@ -200,6 +201,8 @@ export function Explore({ active, onOpen }: { active: boolean; onOpen: (files?: 
   const worst = useMemo(() => { let w = 0; for (const p of pages.current.values()) for (const r of p.rows) for (const l of (r.lv ?? "").split("\x1f")) w = Math.max(w, +l); return w; }, [info, top]);
   const captured = ready.reduce((a: number, i: any) => a + i.split.kept, 0);
 
+  // Split but not decoded yet: the list is there already, page by page.
+  if (!ready.length && live && (live.phase === "decode" || live.phase === "store") && data.phase !== "idle") return <div className="explore" style={active ? undefined : { display: "none" }}><Early live={live} onSelect={(k) => { last.current = k; }} /></div>;
   if (!ready.length) return <div className="explore" hidden={!active} style={active ? undefined : { display: "none" }}><Start onOpen={onOpen} busy={data.phase !== "idle" || data.items.some((i: any) => i.status === "receiving")} live={live} items={data.items} /></div>;
   return <div className="explore" style={active ? undefined : { display: "none" }}>
     <div className="toolbar" role="toolbar" aria-label="Main toolbar"><Tool id="file.open" icon="open" /><Tool id="file.save" icon="save" /><Tool id="file.wireshark" icon="fin" /><i /><Tool id="edit.find" icon="find" /><Tool id="go.prev" icon="up" /><Tool id="go.next" icon="down" /><Tool id="go.to" icon="goto" /><Tool id="go.first" icon="first" /><Tool id="go.last" icon="last" /><Tool id="go.back" icon="back" /><Tool id="go.forward" icon="forward" /><i /><Tool id="view.colors" icon="color" /><Tool id="view.zoomin" icon="zoomin" /><Tool id="view.zoomout" icon="zoomout" /><Tool id="view.reset" icon="columns" /><i /><Tool id="stats.conversations" icon="conv" text="Conversations" /><Tool id="stats.hierarchy" icon="tree" text="Hierarchy" /><Tool id="stats.io" icon="graph" text="I/O Graph" /><Tool id="stats.expert" icon="expert" text="Expert" /><i /><Tool id="transform.zeek" icon="zeek" text="Zeek Logs" /><Tool id="transform.pipeline" icon="pipe" text="Pipeline" /><Tool id="transform.trace" icon="trace" text="Trace" /></div>

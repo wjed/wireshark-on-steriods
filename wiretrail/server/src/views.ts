@@ -180,8 +180,8 @@ export async function entityPage(c: Case, kind: string, id: string, letter: stri
   } else if (kind === "name") {
     filter = nameFilter(id);
     const rows = await f.rows(`SELECT item, ip, how, num, n FROM ipnames WHERE name=${quote(id)} LIMIT 20`);
-    for (const x of rows) facts.push({ label: `${x.how}, item ${c.letterOf(x.item)}`, value: x.ip, filter: `wr.item == "${c.letterOf(x.item)}" && frame.number == ${x.num}` });
-    ips.push(...dedupe(rows.map((r) => ({ item: r.item, ip: r.ip })), (r) => `${r.item}${r.ip}`));
+    for (const x of rows) facts.push({ label: `${x.how}, item ${c.letterOf(x.item)}`, value: x.ip ?? "no address", filter: `wr.item == "${c.letterOf(x.item)}" && frame.number == ${x.num}` });
+    ips.push(...dedupe(rows.filter((r) => r.ip).map((r) => ({ item: r.item, ip: r.ip })), (r) => `${r.item}${r.ip}`));   // over Bluetooth a name can come without any address
   } else if (kind === "account") {
     const list = (a?.accounts ?? []).filter((x) => x.user === id);
     if (!list.length) return null;
@@ -206,7 +206,7 @@ export async function entityPage(c: Case, kind: string, id: string, letter: stri
   const totals = await f.one(`SELECT count(*)::INTEGER n, sum(len)::BIGINT bytes, (min(ts)/1000000)::DOUBLE t0, (max(ts)/1000000)::DOUBLE t1 FROM packets WHERE ${sql}`);
   return {
     kind, id, letter, title, sub, filter, facts, totals, alerts, matches,
-    peers: peers.map((p) => ({ item: c.letterOf(p.item), ip: p.peer, name: names(p.item, p.peer), n: p.n, sent: p.sent, received: p.received, t0: p.t0, t1: p.t1, app: p.app, filter: `wr.item == "${c.letterOf(p.item)}" && (${ips.filter((i) => i.item === p.item).map((i) => `wr.addr == ${text(i.ip)}`).join(" || ")}) && wr.addr == ${text(p.peer)}` })),
+    peers: peers.filter((p) => p.peer).map((p) => ({ item: c.letterOf(p.item), ip: p.peer, name: names(p.item, p.peer), n: p.n, sent: p.sent, received: p.received, t0: p.t0, t1: p.t1, app: p.app, filter: `wr.item == "${c.letterOf(p.item)}" && (${ips.filter((i) => i.item === p.item).map((i) => `wr.addr == ${text(i.ip)}`).join(" || ")}) && wr.addr == ${text(p.peer)}` })),
     files: (a?.files ?? []).filter((x) => who.has(`${x.item}/${x.from}`) || who.has(`${x.item}/${x.to}`)).slice(0, 50),
     accounts: dedupe((a?.accounts ?? []).filter((x) => who.has(`${x.item}/${x.client}`)), (x) => x.service + x.user).slice(0, 20),
   };

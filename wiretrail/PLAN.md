@@ -106,3 +106,12 @@ Last full rehearsal: December 23, 2026, evening, with the five files dropped ont
 - `server/src/splitter.ts` the lock. `case.ts` the pipeline. `facts.ts` the database. `filter.ts` display filters. `detect.ts` detectors and their limits. `story.ts` What happened. `report.ts` the report. `ai.ts` the model
 - `web/src/screens/` one file per screen. `tests/` all tests
 - `node dist/cli.mjs demo` rebuilds the finished case. `npm run measure` times old way against new way
+
+## Round four: trust, speed, setup
+
+| What | Done when | State |
+|---|---|---|
+| Alerts on real traffic | Public captures tried, mistakes corrected, three days kept aside give no false serious alert | done, see docs/REAL-TRAFFIC.md |
+| Packets before decoding ends | The list opens as soon as a capture is split, and its rows equal the final ones | done, 14 s instead of 55 s for 1.7 million packets |
+| Nothing else to install | The decoder comes along, without the programs that record traffic, and decodes the same as the full installation | done, `tools/engine.mjs` |
+| A signed program | Windows no longer warns | open, needs a certificate that somebody pays for |

@@ -39,7 +39,7 @@ export interface Item {
   requests: { id: string; pair: string; packets: number; reason: string; role: string; person: string; time: string; status: "open" | "approved" | "refused"; answer: string }[];
   receivedAt: string; stages: Partial<Record<Stage, string>>; holder: Role; holderSince: string;
   clockOffsetNs: string; unsealed: boolean; opened: { pair: string; reason: string; role: string; time: string }[];
-  split: Omit<SplitResult, "parts" | "indexFile"> & { parts: PartInfo[] } | null;
+  split: Omit<SplitResult, "parts" | "indexFile" | "earlyFile"> & { parts: PartInfo[] } | null;
   problems: Problem[]; error: string; timings: Record<string, number>; settings: unknown;
 }
 
@@ -63,6 +63,8 @@ export class Case extends EventEmitter {
   items: Item[] = [];
   analysis: Analysis | null = null;
   work: Work | null = null;
+  /** A capture that is split but not decoded yet: its packets can be shown a page at a time. */
+  early: { item: Item; file: string; parts: PartInfo[] } | null = null;
   phase: "idle" | "working" | "analyzing" = "idle";
   private queue: number[] = [];
   private running: Promise<void> | null = null;
@@ -169,7 +171,7 @@ export class Case extends EventEmitter {
     try {
       const out = await fs.promises.open(temp, "w");
       try {
-        for await (const chunk of source) { hash.update(chunk); await out.write(chunk); done += chunk.length; report("hash and copy", done); }
+        for await (const chunk of source) { const written = out.write(chunk); hash.update(chunk); await written; done += chunk.length; report("hash and copy", done); }
         await out.sync();
       } finally { await out.close(); }
       if (size && done !== size) throw new CaseError(`Only ${done} of ${size} bytes arrived.`);
@@ -240,6 +242,7 @@ export class Case extends EventEmitter {
       this.queue.sort((a, b) => this.items[a - 1].size - this.items[b - 1].size);
       const item = this.items[this.queue.shift()! - 1];
       try { await this.process(item); touched.push(item); } catch (e) {
+        this.early = null;
         item.status = "failed";
         item.error = (e as Error).message;
         this.custody.add("intake", "Processing failed", item.letter, { error: item.error });
@@ -312,6 +315,7 @@ export class Case extends EventEmitter {
     const split = await splitInWorker(job, (packets, fraction) => { work.packets = packets; work.fraction = fraction; push(); });
     for (const f of ["readable.pcapng", "converted.pcapng"]) discard(path.join(dir, f));
     item.timings.split = (performance.now() - began) / 1000;
+    this.early = { item, file: split.earlyFile, parts: split.parts };
 
     work.phase = "decode";
     work.total = split.kept;
@@ -356,8 +360,10 @@ export class Case extends EventEmitter {
     item.timings.searchable = (Date.now() - Date.parse(item.receivedAt)) / 1000;
     this.engineResults.clear();
     this.columns.clear();
-    const { indexFile: _, ...rest } = split;
+    const { indexFile: _, earlyFile, ...rest } = split;
     item.split = rest;
+    this.early = null;
+    discard(earlyFile);
     item.settings = decodeSettings();
     item.stages.processed = now();
     this.findProblems(item, failures);

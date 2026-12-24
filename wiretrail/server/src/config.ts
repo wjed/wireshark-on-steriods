@@ -32,6 +32,9 @@ export const ENGINE = findEngine();
 const ext = process.platform === "win32" ? ".exe" : "";
 export const tool = (name: string) => path.join(ENGINE, name + ext);
 
+/** Wireshark's own window, if it is installed. The engine that comes with the program does not include it. */
+export const WIRESHARK = [path.join(ENGINE, `Wireshark${ext}`), "C:\\Program Files\\Wireshark\\Wireshark.exe", "/usr/bin/wireshark"].find((f) => fs.existsSync(f)) ?? "";
+
 /** A Wireshark profile of our own, so that a person's own settings never change a result. */
 export const PROFILE = path.join(DATA, "engine-profile");
 export function engineEnv(): NodeJS.ProcessEnv {

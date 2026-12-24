@@ -8,11 +8,12 @@ import path from "node:path";
 import { prove } from "./analysis.ts";
 import { detectFormat } from "./pcap.ts";
 import { Case, CaseError, ROLES, STAGES, type CaseInfo, type Role } from "./case.ts";
-import { brand, CORES, DATA, ENGINE, PORT, ROOT, rules, tool } from "./config.ts";
+import { brand, CORES, DATA, ENGINE, PORT, ROOT, rules, WIRESHARK } from "./config.ts";
 import { DETECTORS, TECHNIQUES } from "./detect.ts";
 import { checkFilter, completeField, engineVersion, sharkd, SharkdError, stopEngines } from "./engine.ts";
 import { FilterError } from "./filter.ts";
 import { buildReport, checkAgain, type Pin, type Report } from "./report.ts";
+import { earlyDetail, earlyList } from "./early.ts";
 import { followStream, packetDetail, refsFor, writeMixed } from "./slices.ts";
 import { coloringRules, statistics } from "./stats.ts";
 import { entities, entityPage, exportRows, findPacket, graph, minimap, overview, packetList, positionOf } from "./views.ts";
@@ -74,7 +75,7 @@ const file = (x: Ctx, data: Buffer | string, type: string, name = "") => {
 };
 
 on("GET", "/boot", async () => ({
-  samples: samples(), brand, rules, zeek: zeekVersion(), colors: coloringRules(), roles: ROLES, stages: STAGES, detectors: DETECTORS, techniques: TECHNIQUES, cores: CORES, engine: { version: engineVersion(), wireshark: fs.existsSync(tool("Wireshark")) }, deliveries: deliveries().map(({ folder: _, ...d }) => d),
+  samples: samples(), brand, rules, zeek: zeekVersion(), colors: coloringRules(), roles: ROLES, stages: STAGES, detectors: DETECTORS, techniques: TECHNIQUES, cores: CORES, engine: { version: engineVersion(), wireshark: !!WIRESHARK }, deliveries: deliveries().map(({ folder: _, ...d }) => d),
   version: JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version, measured: readJson(path.join(ROOT, "docs", "measured.json")), emblem: fs.readFileSync(path.join(ROOT, "brand", brand.emblem), "utf8"),
 }));
 /** Starts a program that stays when this one ends. The desktop program ends everything it started itself. */
@@ -188,6 +189,8 @@ const OWN_FIELDS = [["wr.item", `${APP}: evidence item`], ["wr.conv", `${APP}: c
 const sortOf = (x: Ctx) => ({ by: q(x, "sort") || "time", down: q(x, "down") === "1" });
 const q = (x: Ctx, name: string) => x.url.searchParams.get(name) ?? "";
 const int = (x: Ctx, name: string, fallback: number, max: number) => { const n = parseInt(q(x, name), 10); return Number.isFinite(n) ? Math.max(0, Math.min(max, n)) : fallback; };
+on("GET", "/cases/:id/early", async (x) => earlyList(await openCase(x.p[0]), int(x, "offset", 0, 1e9), int(x, "limit", 100, 200)));
+on("GET", "/cases/:id/early/:index", async (x) => earlyDetail(await openCase(x.p[0]), Number(x.p[1]) | 0));
 on("GET", "/cases/:id/packets", async (x) => packetList(await openCase(x.p[0]), q(x, "filter"), int(x, "offset", 0, 1e9), int(x, "limit", 200, 1000), q(x, "by") === "engine" ? "engine" : undefined, sortOf(x), q(x, "cols").split(",").filter(Boolean)));
 on("GET", "/cases/:id/position", async (x) => positionOf(await openCase(x.p[0]), q(x, "filter"), q(x, "item"), int(x, "num", 0, 1e10), sortOf(x)));
 on("GET", "/cases/:id/minimap", async (x) => minimap(await openCase(x.p[0]), q(x, "filter"), sortOf(x)));
@@ -247,8 +250,8 @@ on("POST", "/cases/:id/export", async (x) => {
   writeMixed(c, await refsFor(c, sql, 600_000), out, true, `Exported by ${brand.name}. Case: ${c.info.name}. Filter: ${filter || "(none)"}. Times include any clock correction. ${brand.disclaimer}`);
   c.custody.add(x.role, b.open ? "Packets handed to Wireshark" : "Packets exported", "", { filter, packets: n.n, file: path.basename(out) });
   if (b.open) {
-    if (!fs.existsSync(tool("Wireshark"))) throw new CaseError("Wireshark is not installed on this PC.");
-    startOutside(tool("Wireshark"), out);
+    if (!WIRESHARK) throw new CaseError("Wireshark is not installed on this PC.");
+    startOutside(WIRESHARK, out);
     return { packets: n.n };
   }
   return file(x, fs.readFileSync(out), "application/octet-stream", path.basename(out));

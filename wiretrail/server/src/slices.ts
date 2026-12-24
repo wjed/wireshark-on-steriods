@@ -10,6 +10,8 @@ import { PcapngWriter } from "./pcap.ts";
 export interface PacketRef { item: number; num: number; part: number; off: number; ts: string; caplen: number }
 export interface Slice { file: string; nums: number[]; whole: boolean; total: number }
 
+/** The parts of an item, also while it is still being decoded. */
+const partsOf = (c: Case, item: Item) => (c.early?.item === item ? c.early.parts : item.split!.parts);
 const partName = (n: number) => `part-${String(n).padStart(2, "0")}.pcapng`;
 const REF = "item, num, part::INTEGER part, off, ts::VARCHAR ts, caplen";
 
@@ -98,7 +100,7 @@ export function writeMixed(c: Case, refs: PacketRef[], file: string, labels = fa
     for (const r of refs) {
       if (secretsDone.has(r.item)) continue;
       secretsDone.add(r.item);
-      const item = c.items[r.item - 1], p = item.split!.parts[0];
+      const item = c.items[r.item - 1], p = partsOf(c, item)[0];
       for (const [t, d] of readSecrets(path.join(c.partDir(item), p.file), p.head)) w.addSecrets(t, d);
     }
     let head = Buffer.alloc(65536 + 64);
@@ -112,7 +114,7 @@ export function writeMixed(c: Case, refs: PacketRef[], file: string, labels = fa
       const from = head.readUInt32LE(8), ik = `${key}/${from}`;
       let iface = ifaces.get(ik);
       if (iface === undefined) {
-        const i = item.split!.parts.find((p) => p.file === partName(r.part))!.interfaces[from];
+        const i = partsOf(c, item).find((p) => p.file === partName(r.part))!.interfaces[from];
         ifaces.set(ik, (iface = w.addInterface(i.link, `item ${item.letter}: ${i.name}`)));
       }
       const note = labels ? Buffer.concat([PcapngWriter.option(1, Buffer.from(`${APP}: item ${item.letter}, packet ${r.num}`)), Buffer.alloc(4)]) : null;

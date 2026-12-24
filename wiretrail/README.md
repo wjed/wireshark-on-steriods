@@ -6,7 +6,7 @@ Wireshark, and what comes after it. The window works like Wireshark, with its me
 
 ## Start
 
-**The program:** download the zip file from the [releases](https://github.com/wjed/wireshark-on-steriods/releases), unpack it, double-click `Wiretrail.exe`. It needs Windows 10 or 11 and [Wireshark](https://www.wireshark.org) 4.6 or later. Everything else is inside, Zeek too. Windows may warn that it does not know the program, because it is not signed.
+**The program:** download the zip file from the [releases](https://github.com/wjed/wireshark-on-steriods/releases), unpack it, double-click `Wiretrail.exe`. It needs Windows 10 or 11 and nothing else: Wireshark's decoder and Zeek are inside. If Wireshark itself is installed too, any selection can be handed over to it. Everything else is inside, Zeek too. Windows may warn that it does not know the program, because it is not signed.
 
 **From the source:** double-click `Wiretrail.cmd`. The first start builds the app, generates the demonstration evidence and works through it. That takes a few minutes and needs a network once, for the npm packages. After that it works with the cable pulled.
 
@@ -108,7 +108,7 @@ This is a demonstration. Before anyone uses something like it on real evidence, 
 - Backups, retention and disposal rules
 - Legal review of the authority rules, and of every sentence a report can contain
 - A custody log that is countersigned or stored somewhere its keeper cannot rewrite
-- Validation of the detectors on real, labeled traffic
+- Validation of the detectors on real traffic with a known attack in it. What was tried so far is in [docs/REAL-TRAFFIC.md](docs/REAL-TRAFFIC.md)
 - Work by several people on several PCs
 
 ## Known limits

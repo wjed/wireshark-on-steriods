@@ -72,7 +72,7 @@ const TABLES: Record<string, (x: In) => Promise<any>> = {
 
   async conversations({ c, sql, filter, opts }) {
     const kind = pick(opts.kind), k = KINDS[kind], names = await hostNames(c);
-    const rows = await c.facts.rows(`WITH x AS (SELECT item, ts, len, ${k.a} sa, ${k.b} sb, ${k.pa} pa, ${k.pb} pb, ${k.stream} st FROM packets WHERE ${sql} AND ${k.has}),
+    const rows = await c.facts.rows(`WITH x AS (SELECT item, ts, len, ${k.a} sa, ${k.b} sb, ${k.pa} pa, ${k.pb} pb, ${k.stream} st FROM packets WHERE ${sql} AND ${k.has} AND ${k.a} IS NOT NULL AND ${k.b} IS NOT NULL),
       y AS (SELECT *, CASE WHEN (sa, COALESCE(pa,0)) <= (sb, COALESCE(pb,0)) THEN true ELSE false END fwd FROM x),
       z AS (SELECT item, st, CASE WHEN fwd THEN sa ELSE sb END a, CASE WHEN fwd THEN pa ELSE pb END ap, CASE WHEN fwd THEN sb ELSE sa END b, CASE WHEN fwd THEN pb ELSE pa END bp, count(*)::INTEGER n, sum(len)::BIGINT bytes,
         count(*) FILTER (fwd)::INTEGER n1, COALESCE(sum(len) FILTER (fwd),0)::BIGINT b1, arg_min(fwd, ts) first, min(ts) t0, max(ts) t1 FROM y GROUP BY 1,2,3,4,5,6)
@@ -90,7 +90,7 @@ const TABLES: Record<string, (x: In) => Promise<any>> = {
   async endpoints({ c, sql, filter, opts }) {
     const kind = pick(opts.kind), k = KINDS[kind], names = await hostNames(c), ports = kind === "tcp" || kind === "udp";
     const rows = await c.facts.rows(`WITH x AS (SELECT item, len, ${k.a} ip, ${k.pa} port, true o FROM packets WHERE ${sql} AND ${k.has} UNION ALL SELECT item, len, ${k.b}, ${k.pb}, false FROM packets WHERE ${sql} AND ${k.has})
-      SELECT item, ip, port, count(*)::INTEGER n, sum(len)::BIGINT bytes, count(*) FILTER (o)::INTEGER tx, COALESCE(sum(len) FILTER (o),0)::BIGINT txb, count(*) OVER ()::INTEGER total FROM x GROUP BY 1,2,3 ORDER BY bytes DESC LIMIT ${LIMIT}`);
+      SELECT item, ip, port, count(*)::INTEGER n, sum(len)::BIGINT bytes, count(*) FILTER (o)::INTEGER tx, COALESCE(sum(len) FILTER (o),0)::BIGINT txb, count(*) OVER ()::INTEGER total FROM x WHERE ip IS NOT NULL GROUP BY 1,2,3 ORDER BY bytes DESC LIMIT ${LIMIT}`);
     return {
       title: "Endpoints", kind, total: rows[0]?.total ?? 0, counts: await counts(c, sql, "endpoints"),
       rows: rows.map((r, i) => ({ id: i, item: c.letterOf(r.item), a: r.ip, an: names(r.item, r.ip), ap: r.port, n: r.n, bytes: r.bytes, tx: r.tx, txb: r.txb, rx: r.n - r.tx, rxb: r.bytes - r.txb, filter: conj(filter, inItem(c, r.item, ports ? `((wr.src == ${t(r.ip)} && ${kind}.srcport == ${r.port}) || (wr.dst == ${t(r.ip)} && ${kind}.dstport == ${r.port}))` : k.one(r.ip))) })),
@@ -190,8 +190,8 @@ const KINDS: Record<string, { label: string; a: string; b: string; pa: string; p
 };
 async function counts(c: Case, sql: string, what: string) {
   const one = (k: string) => { const x = KINDS[k]; return what === "conversations"
-    ? (k === "tcp" || k === "udp" ? `(SELECT count(DISTINCT (item, ${x.stream})) FROM w WHERE ${x.has})::INTEGER ${k}` : `(SELECT count(DISTINCT (item, least(${x.a},${x.b}), greatest(${x.a},${x.b}))) FROM w WHERE ${x.has})::INTEGER ${k}`)
-    : `(SELECT count(DISTINCT (item, x, y)) FROM (SELECT item, ${x.a} x, COALESCE(${x.pa},0) y FROM w WHERE ${x.has} UNION ALL SELECT item, ${x.b}, COALESCE(${x.pb},0) FROM w WHERE ${x.has}))::INTEGER ${k}`; };
+    ? (k === "tcp" || k === "udp" ? `(SELECT count(DISTINCT (item, ${x.stream})) FROM w WHERE ${x.has})::INTEGER ${k}` : `(SELECT count(DISTINCT (item, least(${x.a},${x.b}), greatest(${x.a},${x.b}))) FROM w WHERE ${x.has} AND ${x.a} IS NOT NULL AND ${x.b} IS NOT NULL)::INTEGER ${k}`)
+    : `(SELECT count(DISTINCT (item, x, y)) FROM (SELECT item, ${x.a} x, COALESCE(${x.pa},0) y FROM w WHERE ${x.has} UNION ALL SELECT item, ${x.b}, COALESCE(${x.pb},0) FROM w WHERE ${x.has}) WHERE x IS NOT NULL)::INTEGER ${k}`; };
   const row = await c.facts.one<Record<string, number>>(`WITH w AS (SELECT item, eth_src, eth_dst, ip_src, ip_dst, ipv6_src, ipv6_dst, src, dst, tcp_srcport, tcp_dstport, udp_srcport, udp_dstport, tcp_stream, udp_stream FROM packets WHERE ${sql}) SELECT ${Object.keys(KINDS).map(one).join(", ")}`);
   return Object.keys(KINDS).map((k) => ({ kind: k, label: KINDS[k].label, n: k === "tcp" || k === "udp" ? row[k] : row[k] }));
 }

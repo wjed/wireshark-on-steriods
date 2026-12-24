@@ -1,6 +1,8 @@
 // Small tests that need no engine and no case.
 // SPDX-License-Identifier: GPL-2.0-or-later
 import assert from "node:assert/strict";
+import { isProgram } from "../server/src/analysis.ts";
+import { readMessage } from "../server/src/detect.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,6 +17,19 @@ import { check } from "./check.ts";
 
 const names = { item: (l: string) => (l === "A" ? 1 : null) };
 export async function unitTests() {
+  await check("a message in a web form is told from a login, a search and a contact form", () => {
+    assert.deepEqual(readMessage(["email", "sender", "subject", "message"], ["a@b.example", "x@y.example", "Hello", "Two lines\\r\\nof text"]), { to: "a@b.example", from: "x@y.example", subject: "Hello", text: "Two lines of text" });
+    assert.deepEqual(readMessage(["to", "from", "message"], ["a@b.example", "", "A long enough text"]), { to: "a@b.example", from: "", subject: "", text: "A long enough text" });
+    assert.deepEqual(readMessage(["email", "message"], ["me@b.example", "Please call me back"]), { to: "", from: "me@b.example", subject: "", text: "Please call me back" });
+    assert.equal(readMessage(["email", "password", "comment"], ["a@b.example", "secret", "A long enough text"]), null);
+    assert.equal(readMessage(["q", "email"], ["words to look for", "a@b.example"]), null);
+    assert.equal(readMessage(["to", "message"], ["a@b.example", "short"]), null);
+  });
+  await check("scripts and answers of a web page are not programs, real ones are", () => {
+    const b = (s: string) => Buffer.from(s, "latin1");
+    assert.ok(isProgram("setup.exe", b("MZ\x90"), true, false) && isProgram("picture.jpg", b("MZ\x90"), true, false) && isProgram("invoice.js", b("var a"), true, true) && isProgram("run.ps1", b("Get-Item"), false, false) && isProgram("setup.exe", b("\x01\x02"), true, false));
+    assert.ok(!isProgram("ga.js", b("var a"), true, false) && !isProgram("ISAPI.dll", b("<html>"), true, false) && !isProgram("doubleclick.com", b("GIF89a"), true, false) && !isProgram("page.html", b("<html>"), true, false));
+  });
   console.log("\nsmall parts");
   await check("filters survive being written back", () => { for (const f of ["a.b == 1 && !(c || d.e contains \"x y\")", "tcp.port in {1, 2..5}", "http.host == \"q\\\"uote\""]) assert.deepEqual(parse(show(parse(f))), parse(f)); });
   await check("&& binds tighter than ||", () => assert.equal(show(parse("a || b && c")), "(a || (b && c))"));

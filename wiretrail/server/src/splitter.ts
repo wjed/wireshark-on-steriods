@@ -37,7 +37,7 @@ export interface SplitResult {
   packets: number; kept: number; stripped: number; hidden: number;
   sealed: number; sealedBytes: number; sealedFirst: string; sealedLast: string; sealedBefore: number;
   first: string; last: string; bytes: number;
-  parts: PartInfo[]; indexFile: string;
+  parts: PartInfo[]; indexFile: string; /** The same index in fixed rows, for the list that shows while decoding still runs. */ earlyFile: string;
   truncated: boolean; problem: string; bytesLeft: number;
   /** Clock comparison against time servers seen in the capture. */
   clock: { samples: number; medianNs: string; packets: number[]; spreadNs: string } | null;
@@ -205,7 +205,7 @@ export function split(job: SplitJob, progress?: (packets: number, fraction: numb
   const links = new Set<number>();
   const result: SplitResult = {
     packets: 0, kept: 0, stripped: 0, hidden: 0, sealed: 0, sealedBytes: 0, sealedFirst: "", sealedLast: "", sealedBefore: 0,
-    first: "", last: "", bytes: 0, parts: [], indexFile: path.join(job.outDir, "index.csv"), truncated: false, problem: "", bytesLeft: 0,
+    first: "", last: "", bytes: 0, parts: [], indexFile: path.join(job.outDir, "index.csv"), earlyFile: path.join(job.outDir, "early.bin"), truncated: false, problem: "", bytesLeft: 0,
     clock: null, linkTypes: [], secrets: 0, hiddenPairs: [], unsplit: false,
   };
   const media = new Set<number>();          // addresses and ports that a call set up for its audio
@@ -217,7 +217,8 @@ export function split(job: SplitJob, progress?: (packets: number, fraction: numb
 
   const index = fs.openSync(result.indexFile, "w");
   let lines: string[] = [];
-  const flushIndex = () => { if (lines.length) fs.writeSync(index, lines.join("")); lines = []; };
+  const early = fs.openSync(result.earlyFile, "w"), rows = Buffer.alloc(20_000 * EARLY_ROW);
+  const flushIndex = () => { if (lines.length) { fs.writeSync(index, lines.join("")); fs.writeSync(early, rows, 0, lines.length * EARLY_ROW); } lines = []; };
 
   const writer = (part: number, p: RawPacket) => {
     let w = writers[part];
@@ -317,6 +318,7 @@ export function split(job: SplitJob, progress?: (packets: number, fraction: numb
     load[part] += caplen + 200;             // a packet costs time even when it is small
     result.kept++;
     result.bytes += p.length;
+    earlyRow(rows, lines.length * EARLY_ROW, p.number, part, flag, at, caplen, p.length, ts);
     lines.push(`${p.number},${part},${++counts[part]},${at},${caplen},${p.length},${ts},${flag}\n`);
     if (lines.length >= 20_000) flushIndex();
   };
@@ -331,6 +333,7 @@ export function split(job: SplitJob, progress?: (packets: number, fraction: numb
   } finally {
     flushIndex();
     fs.closeSync(index);
+    fs.closeSync(early);
     for (const w of writers) w?.close();
   }
   result.first = String(first);
@@ -351,6 +354,13 @@ export function split(job: SplitJob, progress?: (packets: number, fraction: numb
     };
   }
   return result;
+}
+
+/** Each packet takes 32 bytes: number, part and flag, place in the part, stored length, full length, time. */
+export const EARLY_ROW = 32;
+function earlyRow(b: Buffer, at: number, num: number, part: number, flag: number, off: number, caplen: number, len: number, ts: bigint) {
+  b.writeUInt32LE(num, at); b.writeUInt32LE(part * 16 + flag, at + 4); b.writeDoubleLE(off, at + 8);
+  b.writeUInt32LE(caplen, at + 16); b.writeUInt32LE(len, at + 20); b.writeBigInt64LE(ts, at + 24);
 }
 
 /** Reads the call setup text and remembers where the audio will go. */
