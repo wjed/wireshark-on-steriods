@@ -14,7 +14,7 @@ import { notCaptured } from "./slices.ts";
 
 export interface Pin {
   id: string; title: string; note: string; kind: "event" | "alert" | "packet" | "filter" | "graph" | "chart" | "draft"; ref: string; proofs: { label: string; proof: Proof }[];
-  image?: string; sentence: string; by: Role; at: string; status: "proposed" | "accepted" | "rejected"; review: string; reviewedAt: string; ai?: boolean; person?: string; reviewer?: string;
+  image?: string; sentence: string; by: Role; at: string; status: "proposed" | "accepted" | "rejected"; review: string; reviewedAt: string; ai?: boolean; /** The program's own title, empty if it has none. */ given?: string; person?: string; reviewer?: string;
 }
 export interface Report { id: string; at: string; by: Role; pins: string[]; html: string; pdf: string; summary: string; sha256: string }
 
@@ -33,15 +33,26 @@ function fonts() {
 }
 
 /** The same filter for plain Wireshark, one line per evidence file. */
-export function plainFilters(filter: string): { item: string; filter: string }[] {
+export function plainFilters(filter: string, c?: Case): { item: string; filter: string }[] {
   const out: { item: string; filter: string }[] = [], one = /^wr\.item == "(\w+)"(?: && (.*))?$/s;
   const strip = (s: string) => { let t = s.trim(); while (t.startsWith("(") && t.endsWith(")")) { let d = 0, whole = true; for (let i = 0; i < t.length - 1; i++) { if (t[i] === "(") d++; if (t[i] === ")") d--; if (!d) { whole = false; break; } } if (!whole) break; t = t.slice(1, -1).trim(); } return t; };
   const parts: string[] = []; let depth = 0, from = 0;
   for (let i = 0; i < filter.length; i++) { if (filter[i] === "(") depth++; else if (filter[i] === ")") depth--; else if (!depth && filter.startsWith(" || ", i)) { parts.push(filter.slice(from, i)); from = i + 4; } }
   parts.push(filter.slice(from));
   for (const p of parts) { const m = one.exec(strip(p)); if (!m || /\bwr\.(?!addr|src|dst)/.test(m[2] ?? "")) return []; out.push({ item: m[1], filter: (m[2] ?? "").replace(/wr\.(addr|src|dst) == "([^"]+)"/g, "ip.$1 == $2") || "(every packet)" }); }
+  // Plain Wireshark reads a time without a zone as the time of that PC, and it knows nothing of a corrected clock.
+  for (const o of out) { const item = c?.items.find((i) => i.letter === o.item); o.filter = o.filter.replace(/(frame\.time\s*(?:[<>]=?|[!=]=)\s*")(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d(?::\d\d)?(?:\.\d+)?)Z?"/g, (_, a, d, t) => `${a}${ownTime(item, d, t)}Z"`); }
   return out;
 }
+
+/** A time in the results, brought back to the clock of the evidence file. */
+function ownTime(i: Case["items"][number] | undefined, day: string, time: string): string {
+  if (!i || (i.clockOffsetNs === "0" && !i.clockRate)) return `${day} ${time}`;
+  const [whole, part = ""] = time.split("."), rate = i.clockRate ?? 0, ns = BigInt(Date.parse(`${day}T${whole.length === 5 ? `${whole}:00` : whole}Z`)) * 1_000_000n + BigInt(part.padEnd(9, "0").slice(0, 9)), base = BigInt(i.clockBaseNs ?? 0), moved = ns - BigInt(i.clockOffsetNs), own = rate ? base + BigInt(Math.round(Number(moved - base) / (1 + rate))) : moved;
+  return isoNs(own.toString()).replace("T", " ").replace(/ ?(UTC|Z)$/, "");
+}
+/** Says in words how the clock of an item was corrected, or nothing. */
+export const clockNote = (i: Case["items"][number]) => (i.clockOffsetNs === "0" && !i.clockRate ? "" : `Times of item ${i.letter} were corrected by ${Number(BigInt(i.clockOffsetNs)) >= 0 ? "+" : "-"}${Math.abs(Number(BigInt(i.clockOffsetNs)) / 1e9)} seconds${i.clockRate ? ", and for a clock that ran at the wrong speed" : ""}. The evidence file itself shows the uncorrected times.`);
 
 /** What else the finding could mean, and the comparison behind "the same device". The other side will ask. */
 function balance(c: Case, p: Pin): string {
@@ -74,20 +85,20 @@ export async function buildReport(c: Case, role: Role, summary: string): Promise
       const parts = await c.facts.rows<{ item: number; nums: number[] }>(`SELECT item, list(num ORDER BY num)[1:200] nums FROM packets WHERE ${sql} GROUP BY 1 ORDER BY 1`);
       const list = parts.map((r) => { const g = ranges(r.nums); return `item ${c.letterOf(r.item)}: ${g.slice(0, 8).join(", ")}${g.length > 8 || x.proof.count > 200 ? ", ..." : ""}`; }).join("; ");
       const flows = await c.facts.rows(`SELECT item, src, dst, count(*)::INTEGER n, sum(COALESCE(tcp_len, udp_length-8, 0))::BIGINT b, min(ts)::VARCHAR a, max(ts)::VARCHAR z FROM packets WHERE ${sql} GROUP BY 1,2,3 ORDER BY 5 DESC, 4 DESC LIMIT 6`);
-      const plain = plainFilters(x.proof.filter);
+      const plain = plainFilters(x.proof.filter, c), moved = parts.map((r) => clockNote(c.items[r.item - 1])).filter(Boolean);
       const sample = await c.facts.rows(`SELECT * FROM (SELECT row_number() OVER (ORDER BY ts, id) k, count(*) OVER () total, flag::INTEGER flag, item, num, (ts/1000000.0)::DOUBLE t, src, dst, col_protocol p, len, col_info i FROM packets WHERE ${sql}) WHERE k <= 4 OR k > total - 2 ORDER BY k`);
       rows.push(`<div class="exhibit"><h4>Exhibit ${i + 1}${String.fromCharCode(97 + k)}: ${esc(x.label)}</h4>
-        <p>${link(c, x.proof.filter, plural(x.proof.count, "packet"))} (${esc(list)})</p><table><thead><tr><th>Item</th><th>From</th><th>To</th><th class="r">Packets</th><th class="r">Bytes of data</th><th>First and last (UTC)</th></tr></thead><tbody>${flows.map((r) => `<tr><td>${c.letterOf(r.item)}</td><td>${esc(r.src)}</td><td>${esc(r.dst)}</td><td class="r">${count(r.n)}</td><td class="r">${count(r.b)}</td><td>${isoNs(r.a).slice(0, 19)} to ${isoNs(r.z).slice(0, 19)}</td></tr>`).join("")}</tbody></table><p class="small">${plain.length ? plain.slice(0, 8).map((v) => `To repeat this in Wireshark, open the file of item ${v.item} and filter: <span class="mono">${esc(v.filter)}</span>`).join("<br>") : `${APP} filter: <span class="mono">${esc(x.proof.filter)}</span>`}</p><p class="small">The first and last packets:</p>
+        <p>${link(c, x.proof.filter, plural(x.proof.count, "packet"))} (${esc(list)})</p><table><thead><tr><th>Item</th><th>From</th><th>To</th><th class="r">Packets</th><th class="r">Bytes of data</th><th>First and last (UTC)</th></tr></thead><tbody>${flows.map((r) => `<tr><td>${c.letterOf(r.item)}</td><td>${esc(r.src)}</td><td>${esc(r.dst)}</td><td class="r">${count(r.n)}</td><td class="r">${count(r.b)}</td><td>${isoNs(r.a).slice(0, 19)} to ${isoNs(r.z).slice(0, 19)}</td></tr>`).join("")}</tbody></table><p class="small">${plain.length ? plain.slice(0, 8).map((v) => `To repeat this in Wireshark, open the file of item ${v.item} and filter: <span class="mono">${esc(v.filter)}</span>`).join("<br>") : `${APP} filter: <span class="mono">${esc(x.proof.filter)}</span>`}</p>${moved.length ? `<p class="small"><b>${esc(moved.join(" "))}</b></p>` : ""}<p class="small">The first and last packets:</p>
         <table class="packets"><thead><tr><th>Item</th><th class="r">Packet</th><th>Time (UTC)</th><th>From</th><th>To</th><th>Protocol</th><th class="r">Bytes</th><th>Info</th></tr></thead><tbody>
         ${sample.map((r) => `<tr><td>${c.letterOf(r.item)}</td><td class="r"><a href="http://127.0.0.1:${PORT}/#/${c.info.id}/explore?filter=${encodeURIComponent(x.proof.filter)}&amp;packet=${c.letterOf(r.item)}-${r.num}">${r.num}</a></td><td>${new Date(r.t).toISOString().slice(0, 23).replace("T", " ")}</td><td>${esc(names(r.item, r.src))}</td><td>${esc(names(r.item, r.dst))}</td><td>${esc(r.p)}</td><td class="r">${r.len}</td><td>${esc((r.flag ? notCaptured(String(r.i ?? "")) : String(r.i ?? "")).slice(0, 90))}</td></tr>`).join("")}</tbody></table></div>`);
     }
-    exhibits.push(`<section class="finding"><h3>Finding ${i + 1}. ${esc(p.title)}</h3><p>${esc(p.sentence)}</p>${p.note ? `<p><b>Analyst's note:</b> ${esc(p.note)}</p>` : ""}${p.ai ? `<p class="small">The wording of this finding was drafted by a language model on this PC and accepted by a person.</p>` : ""}
-      ${p.image ? `<img src="${/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(p.image) ? p.image : ""}" alt="Pinned view">` : ""}<p class="small">Pinned by ${esc(ROLES[p.by])}${p.person ? ` (${esc(p.person)})` : ""}, accepted by Review${p.reviewer ? ` (${esc(p.reviewer)})` : ""} on ${when(Date.parse(p.reviewedAt))}${p.review ? `: ${esc(p.review)}` : ""}.${p.person && p.person === p.reviewer ? " The same person pinned and accepted it." : ""}</p>${balance(c, p)}${rows.join("")}</section>`);
+    exhibits.push(`<section class="finding"><h3>Finding ${i + 1}. ${esc(p.title)}</h3>${p.given && p.given !== p.title ? `<p class="small"><b>This title was written by a person.</b> The program's own title is: ${esc(p.given)}</p>` : p.given === "" ? `<p class="small"><b>This title was written by a person.</b></p>` : ""}<p>${esc(p.sentence)}</p>${p.note ? `<p><b>Analyst's note:</b> ${esc(p.note)}</p>` : ""}${p.ai ? `<p class="small">The wording of this finding was drafted by a language model on this PC and accepted by a person.</p>` : ""}
+      ${p.image ? `<img src="${/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(p.image) ? p.image : ""}" alt="Pinned view">` : ""}<p class="small">Pinned by ${esc(ROLES[p.by])}${p.person ? ` (${esc(p.person)})` : ""}, accepted by Review${p.reviewer ? ` (${esc(p.reviewer)})` : ""} on ${when(Date.parse(p.reviewedAt))}${p.review ? `: ${esc(p.review)}` : ""}.${p.person && p.person === p.reviewer ? " <b>The same person pinned and accepted it, so nobody else has reviewed it.</b>" : !p.person || !p.reviewer ? " <b>No name was given for every step, so this report cannot show that two people looked at it.</b>" : ""}</p>${balance(c, p)}${rows.join("")}</section>`);
   }
   const pinned = new Set(pins.flatMap((p) => [p.ref]));
   const story = (a?.story ?? []).filter((e) => pinned.has(e.id) || e.alerts.some((x) => pinned.has(x)));
   const items = c.items.map((i) => `<tr><td>${i.letter}</td><td>${esc(i.title)}<br><span class="small">${esc(i.fileName)}</span></td><td>${esc(rules.rules[i.authority.type].label)}<br><span class="small">${esc(i.authority.reference)}, ${esc(i.authority.start.slice(0, 10))} to ${esc(i.authority.end.slice(0, 16).replace("T", " "))}, ${i.authority.content ? "content may be read" : "addressing only"}</span></td>
-    <td class="r">${i.split ? count(i.split.packets) : ""}</td><td class="r">${i.split ? count(i.split.sealed) : ""}</td><td class="mono small">${esc(i.sha256)}${i.duplicateOf ? `<br>same file as item ${i.duplicateOf}` : i.copyVerified === i.sha256 ? "<br>stored copy matches" : ""}</td></tr>`).join("");
+    <td class="r">${i.split ? count(i.split.packets) : ""}</td><td class="r">${i.split ? count(i.split.sealed) : ""}</td><td class="mono small">${esc(i.sha256)}${i.duplicateOf ? `<br>same file as item ${i.duplicateOf}` : i.copyVerified === i.sha256 ? "<br>stored copy matches the file as it arrived" : ""}<br>${i.sourceSha256 ? (i.sourceSha256 === i.sha256 ? "same hash as on the delivery sheet" : "<b>not the hash on the delivery sheet</b>") : "<b>no hash came with the delivery, so what happened to the file before it arrived is not documented</b>"}</td></tr>`).join("");
   const problems = c.items.flatMap((i) => i.problems.map((p) => `<li><b>Item ${i.letter}: ${esc(p.title)}.</b> ${esc(p.text)}${p.resolution ? ` <i>${esc(p.resolution)}</i>` : ""}</li>`)).join("");
   const custody = c.custody.read().map((e) => `<tr><td class="r">${e.seq}</td><td>${esc(e.time.slice(0, 19).replace("T", " "))}</td><td>${esc(ROLES[e.role as Role] ?? e.role)}</td><td>${e.item}</td><td>${esc(e.action)}${details(e.detail) ? `<br><span class="small">${esc(details(e.detail))}</span>` : ""}</td><td class="mono small">${e.hash.slice(0, 16)}</td></tr>`).join("");
   const settings = c.items.find((i) => i.settings)?.settings as any;
@@ -117,7 +128,7 @@ export async function buildReport(c: Case, role: Role, summary: string): Promise
   const report: Report = { id, at: new Date().toISOString(), by: role, pins: pins.map((p) => p.id), html: path.basename(file), pdf: path.basename(pdf), summary, sha256: await sha256File(pdf) };
   c.put("report", id, report);
   c.custody.add(role, "Report built", "", { report: id, findings: pins.length, pdfSha256: report.sha256 });
-  for (const i of c.items) if (i.status === "ready" && !i.stages.reported) { i.stages.reported = report.at; c.saveItem(i); c.setHolder(i.letter, "field", role); }
+  for (const i of c.items) if (i.status === "ready" && !i.stages.reported) { i.stages.reported = report.at; c.saveItem(i); }
   return report;
 }
 

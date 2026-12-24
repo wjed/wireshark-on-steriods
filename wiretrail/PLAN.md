@@ -172,3 +172,25 @@ Last full rehearsal: December 23, 2026, evening, with the five files dropped ont
 | Tour | `tour.ts`, with Driver.js (MIT). It points at the real window and opens the real views | done |
 | Front page | `.github/README.md`, so that Wireshark's own README stays as it is | done |
 | Mac | `desktop/mac/main.swift` and `tools/package-mac.mjs`. Built and tested on GitHub's Macs from the branch `mac-build`, which holds nothing but that workflow | done for Intel: 91 checks passed there. The version for Apple chips is built, and not yet tried. 3D is untested on the Mac, because the test machines have no graphics card |
+
+## Round ten: does it do what it is for?
+
+A reviewer who knew neither the code nor the case played a skeptical network analyst and solved the museum case with version 0.8.1. Nearly every number that was recounted with Wireshark was right. The report was not ready for a court.
+
+| What | Done when | State |
+|---|---|---|
+| Wording | The sentence about the guard's account could be read as accusing the guard. It names every computer now | done |
+| Both halves of a finding | What clears somebody is an exhibit too, not only a sentence (`support` in detect.ts) | done |
+| Repeating in Wireshark | Times in repeat filters carry their zone, and go back to the clock of the evidence file if that clock was corrected | done |
+| Addressing only | An alert spoke of a server name as if an addresses-only item had shown it. Nothing had been read there. It now says which item shows what | done |
+| Custody log | Building a report no longer writes handovers that nobody made | done |
+| Who did it | The report says when a title was typed by a person, when names are missing, when one person did both steps, and when no hash came with a delivery | done |
+| Unanswered questions | "Nobody answered" and "it is complete" are said only if the recording can show it | done |
+| Long lists | Thousands of addresses in one filter are one look-up | done |
+| What detectors miss | Measured with attacks that were never used for tuning: docs/WHAT-IT-MISSES.md | done |
+| Asking in plain words | Right for 6 of 12 new questions. The app says so above each answer | open: not good enough to rely on |
+| Different counts on two screens | Overview counts all packets of a connection as TLS, Protocol Hierarchy only those with TLS in them. Nothing on screen explains it | open |
+| Rare filters | A filter on a field that is not stored takes up to 25 seconds on 1.6 million packets, and other work waits | open |
+| Export | It saves what is displayed. No choice of marked or selected packets | open |
+| Back | Returning from a packet starts the story at the top again | open |
+| Roles | Anyone can choose any role. There are no logins, so the four roles are a way of working, not a protection | open, needs a server and accounts |

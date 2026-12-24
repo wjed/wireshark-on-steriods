@@ -1,6 +1,7 @@
 // All tests. SPDX-License-Identifier: GPL-2.0-or-later
 //   node dist/tests.mjs unit              seconds
 //   node dist/tests.mjs case              a small generated case, end to end (about 2 minutes)
+//   node dist/tests.mjs blind [second]    a measurement: which attacks of which strength are missed (about 2 minutes)
 //   node dist/tests.mjs heist             the museum case in its small edition, against what really happened (about 1 minute)
 //   node dist/tests.mjs full [case]       the finished demo cases against their truth files
 //   node dist/tests.mjs any 40/0           every 40th sample capture through every screen
@@ -19,6 +20,7 @@ import { anyFileTests } from "./anyfile.ts";
 import { volumeTest } from "./volume.ts";
 import { caseTests, serviceTests } from "./case.ts";
 import { Case } from "../server/src/case.ts";
+import { blindTest } from "./blind.ts";
 import { flowTests } from "./flow.ts";
 import { heistTests } from "./heist.ts";
 import { leadTests } from "./leads.ts";
@@ -48,6 +50,7 @@ else if (what === "volume") await volumeTest(arg);
 else if (what === "native") { const c = await Case.open(arg); await nativeTests(c, (process.argv[4] ?? "C").split(",")); await sharkd.forget(""); c.close(); }
 else if (what === "samples") await sampleTests(arg === "1/1" ? "" : arg);
 else if (what === "merge") await mergeTests();
+else if (what === "blind") await blindTest(arg === "second" ? "second" : "");
 else if (what === "look") await look(process.argv.slice(3));
 else if (what === "leads") { const c = await Case.open(arg); await leadTests(c, JSON.parse(fs.readFileSync(path.join(DATA, "demo", arg, "truth.json"), "utf8"))); await sharkd.forget(""); c.close(); }
 else if (what === "transform") { const c = await Case.open(arg); await transformTests(c); await sharkd.forget(""); c.close(); }

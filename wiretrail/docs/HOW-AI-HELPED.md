@@ -26,3 +26,5 @@ What the model may do is narrow:
 1. It proposes a filter. Wireshark's rules check it, and ordinary code works out the answer.
 2. If it drafts text, code compares every number, time and name with the facts it cites, and drops sentences that do not match.
 3. A person has to accept a draft before it can reach a report, and the report says so.
+
+**How well it understands questions** was measured with gpt-oss-20b on twelve questions that had never been used to improve anything: for 6 the filter picked the right packets, and for the other 6 it did not (almost no overlap with the expected packets). One of those took the wrong computer. Twelve questions are few, so read this as "about half", not as a precise rate. That is why the filter, and the name of each computer in it, always stand above the answer. Drafted texts did better: of 19 claims about one case all matched the facts, and of 41 about another the check dropped 2.

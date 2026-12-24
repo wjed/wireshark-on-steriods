@@ -59,7 +59,16 @@ function Canvas({ g, all, setAll }: { g: any; all: boolean; setAll: (v: boolean)
       x.fillStyle = colors[n.kind]; x.strokeStyle = on ? css("goldf") : n.key ? css("bright") : css("deep"); x.lineWidth = on ? 3.5 : 1.5; x.beginPath();
       if (n.kind === "device") x.rect(p.x - s, p.y - s, s * 2, s * 2); else if (n.kind === "account") { x.moveTo(p.x, p.y - s * 1.25); x.lineTo(p.x + s * 1.25, p.y); x.lineTo(p.x, p.y + s * 1.25); x.lineTo(p.x - s * 1.25, p.y); x.closePath(); } else if (n.kind === "file") { x.moveTo(p.x - s * .8, p.y - s * 1.1); x.lineTo(p.x + s * .3, p.y - s * 1.1); x.lineTo(p.x + s * .8, p.y - s * .5); x.lineTo(p.x + s * .8, p.y + s * 1.1); x.lineTo(p.x - s * .8, p.y + s * 1.1); x.closePath(); } else x.arc(p.x, p.y, s, 0, 7);
       x.fill(); x.stroke();
-      if (n.key || on || hover.current === n.id || near?.has(n.id) || view.current!.k > 5) { const w = x.measureText(n.label).width, tag = n.items.join(" "), wt = x.measureText(tag).width + 6; let lx = p.x + s + 6, ly = p.y; if (lx + w + wt > c.clientWidth - 6) lx = p.x - s - 10 - w - wt; for (let k = 0; k < 6 && boxes.some((b) => lx < b[2] && lx + w + wt > b[0] && ly - 8 < b[3] && ly + 8 > b[1]); k++) ly += k % 2 ? -16 * (k + 1) : 16 * (k + 1); boxes.push([lx, ly - 8, lx + w + wt + 4, ly + 8]); { const g0 = x.globalAlpha; x.globalAlpha = g0 * .84; x.fillStyle = css("deep"); x.fillRect(lx - 3, ly - 9, w + wt + 8, 18); x.globalAlpha = g0; } x.fillStyle = css("bright"); x.fillText(n.label, lx, ly); x.fillStyle = css("dim"); x.fillText(tag, lx + w + 7, ly); }
+    }
+    // Names come after all shapes, the most important first. One that finds no free place waits for the mouse, instead of covering another.
+    const shown = g.nodes.filter((n: any) => (when.get(n.id) ?? n.t0) <= t && (n.key || sel?.node?.id === n.id || hover.current === n.id || near?.has(n.id) || view.current!.k > 5)), first = (n: any) => (hover.current === n.id || sel?.node?.id === n.id ? 4 : near?.has(n.id) ? 2 : 0) + Number(n.key);
+    for (const n of shown) { const p = at(n.id), s = radius(n); boxes.push([p.x - s, p.y - s, p.x + s, p.y + s]); }
+    for (const n of shown.sort((p: any, q: any) => first(q) - first(p) || q.weight - p.weight)) {
+      const p = at(n.id), s = radius(n), must = first(n) >= 4, w = x.measureText(n.label).width, tag = n.items.join(" "), all = w + x.measureText(tag).width + 10;
+      const free = ([lx, ly]: number[]) => lx > 2 && lx + all < c.clientWidth - 2 && ly > 9 && ly < c.clientHeight - 9 && !boxes.some((b) => lx - 2 < b[2] && lx + all > b[0] && ly - 8 < b[3] && ly + 8 > b[1]);
+      const right = p.x + s + 6, left = p.x - s - 6 - all, mid = p.x - all / 2, place = [[right, p.y], [left, p.y], [mid, p.y + s + 11], [mid, p.y - s - 11], [right, p.y + 14], [right, p.y - 14], [left, p.y + 14], [left, p.y - 14]].find(free) ?? (must ? [Math.max(4, Math.min(right, c.clientWidth - all - 4)), p.y] : null);
+      if (!place) continue;
+      const [lx, ly] = place; boxes.push([lx - 2, ly - 8, lx + all, ly + 8]); x.globalAlpha = near && !near.has(n.id) && !must ? .2 : .84; x.fillStyle = css("deep"); x.fillRect(lx - 3, ly - 9, all + 2, 18); x.globalAlpha = near && !near.has(n.id) && !must ? .2 : 1; x.fillStyle = css("bright"); x.fillText(n.label, lx, ly); x.fillStyle = css("dim"); x.fillText(tag, lx + w + 7, ly);
     }
     x.globalAlpha = 1;
   });

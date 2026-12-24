@@ -41,7 +41,7 @@ It does not record traffic, break encryption or guess passwords. It does not nam
 
 ## What real use would still need
 
-Logins and access control tied to people. Security accreditation and an independent security test. Encryption of the stored evidence with managed keys. Backup, retention and disposal rules. Legal review of the authority rules and of the report's wording. A custody log that is countersigned or kept where its keeper cannot rewrite it. Wider validation of the detectors on real recordings: [what was tried so far](REAL-TRAFFIC.md). Signed programs.
+Logins and access control tied to people. Security accreditation and an independent security test. Encryption of the stored evidence with managed keys. Backup, retention and disposal rules. Legal review of the authority rules and of the report's wording. A custody log that is countersigned or kept where its keeper cannot rewrite it. Wider validation of the detectors on real recordings: [what was tried so far](REAL-TRAFFIC.md), and [what they miss](WHAT-IT-MISSES.md). Signed programs.
 
 ## Cost and control
 

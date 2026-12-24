@@ -12,7 +12,7 @@ import { brand, CORES, DATA, ENGINE, PORT, ROOT, rules, WIRESHARK } from "./conf
 import { DETECTORS, TECHNIQUES } from "./detect.ts";
 import { checkFilter, completeField, engineVersion, sharkd, SharkdError, stopEngines } from "./engine.ts";
 import { FilterError } from "./filter.ts";
-import { buildReport, checkAgain, type Pin, type Report } from "./report.ts";
+import { clockNote, buildReport, checkAgain, type Pin, type Report } from "./report.ts";
 import { earlyDetail, earlyList } from "./early.ts";
 import { followStream, packetDetail, refsFor, writeMixed } from "./slices.ts";
 import { coloringRules, statistics } from "./stats.ts";
@@ -253,7 +253,7 @@ on("POST", "/cases/:id/export", async (x) => {
   const dir = path.join(c.dir, "exports");
   fs.mkdirSync(dir, { recursive: true });
   const out = path.join(dir, `${c.info.id}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.pcapng`);
-  writeMixed(c, await refsFor(c, sql, 600_000), out, true, `Exported by ${brand.name}. Case: ${c.info.name}. Filter: ${filter || "(none)"}. Times include any clock correction. ${brand.disclaimer}`);
+  writeMixed(c, await refsFor(c, sql, 600_000), out, true, `Exported by ${brand.name}. Case: ${c.info.name}. Filter: ${filter || "(none)"}. ${c.items.map(clockNote).filter(Boolean).join(" ") || "No clock was corrected."} ${brand.disclaimer}`);
   c.custody.add(x.role, b.open ? "Packets handed to Wireshark" : "Packets exported", "", { filter, packets: n.n, file: path.basename(out) });
   if (b.open) {
     if (!WIRESHARK) throw new CaseError("Wireshark is not installed on this PC.");
@@ -287,6 +287,11 @@ on("POST", "/cases/:id/pins", async (x) => {
     pin.title ||= "Pinned view";
     if (b.image) { if (!/^data:image\/png;base64,[A-Za-z0-9+/=]{1,8000000}$/.test(b.image)) throw new CaseError("The picture is not usable."); pin.image = b.image; }
   } else throw new CaseError("That cannot be pinned.");
+  // What the sentence says beside its main packets has to be in the exhibits too: the other computer, the data before each command, the streams that went on.
+  const told = b.kind === "alert" ? a!.alerts.filter((v) => v.id === b.ref) : b.kind === "event" ? a!.alerts.filter((v) => a!.story.find((e) => e.id === b.ref)?.alerts.includes(v.id)) : [];
+  for (const v of told) for (const s of v.support ?? []) { const proof = await prove(c, s.filter); if (proof.count) pin.proofs.push({ label: s.label, proof }); }
+  const own = b.kind === "event" ? a?.story.find((v) => v.id === b.ref)?.title : b.kind === "alert" ? a?.alerts.find((v) => v.id === b.ref)?.title : b.kind === "draft" ? c.get("draft", str(b.ref, 60))?.title : "";
+  pin.given = own ?? "";
   // The same packets under two labels are one exhibit.
   pin.proofs = pin.proofs.filter((p, i) => pin.proofs.findIndex((q) => q.proof.digest === p.proof.digest) === i);
   pin.person = c.custody.person;
@@ -340,7 +345,7 @@ const HEADERS = {
 };
 const hosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 
-const server = http.createServer(async (req, res) => {
+const server = http.createServer({ maxHeaderSize: 1 << 20 }, async (req, res) => { // people paste long lists into the filter
   const fail = (status: number, message: string) => { if (res.headersSent) { res.end(); return; } res.writeHead(status, { ...HEADERS, "Content-Type": "application/json" }); res.end(JSON.stringify({ error: message })); };
   try {
     // Any website can try to reach a port on this PC. Only our own address and our own page's key get through.

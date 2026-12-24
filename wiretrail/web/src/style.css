@@ -148,3 +148,4 @@ body.moving,body.moving * { user-select:none !important; } body.moving canvas,bo
 /* The window never moves as a whole. Without this, scrolling past an edge pulls the page up and shows an empty strip below it. */
 html,body { overscroll-behavior:none; overflow:hidden; height:100%; } #root { height:100%; } .sheetbody,.wbody,.scrollbox,.tree,.hexpane,.detail>div,.side3,.modal>div,.menu { overscroll-behavior:contain; }
 .acts { padding:3px 7px 9px 24px; gap:6px; flex-wrap:wrap; } .acts .btn { padding:3px 9px; font-size:12.5px; }
+.earlybar.harm { background:var(--held); color:var(--chgText); border-bottom:1px solid var(--goldf); } [data-theme=midnight] .earlybar.harm,[data-theme=blue] .earlybar.harm { background:#3a2c08; color:#ffe2a0; }

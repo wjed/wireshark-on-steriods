@@ -74,6 +74,7 @@ Evidence and results are in `wiretrail-data`, next to the repository folder. Eve
 node tools/build.mjs
 node dist/tests.mjs unit     seconds
 node dist/tests.mjs case     a small case end to end: filters by both routes, sealing, tampering, the service
+node dist/tests.mjs blind    a measurement: which attacks of which strength are missed, see docs/WHAT-IT-MISSES.md
 node dist/tests.mjs heist    the museum case in its small edition, every finding against what really happened
 node dist/tests.mjs full     the finished demonstration cases against their truth files, and the speed limits
 node dist/tests.mjs native <case>      coloring, hierarchy, conversations, endpoints and expert notes against tshark

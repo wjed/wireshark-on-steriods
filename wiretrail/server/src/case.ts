@@ -386,7 +386,7 @@ export class Case extends EventEmitter {
     const old = new Map(item.problems.map((p) => [p.id, p]));
     const add = (p: Problem) => keep.push(p);
     const count = (n: number) => n.toLocaleString("en-US");
-    if (s.truncated) add({ id: "truncated", kind: "truncated", state: "info", title: "The file is cut off", text: `${s.problem} The ${count(s.packets)} packets before that point are complete and were used. ${count(s.bytesLeft)} bytes at the end could not be read.`, suggestion: "Ask the source whether a complete copy exists." });
+    if (s.truncated) add({ id: "truncated", kind: "truncated", state: "info", title: "The file is cut off", text: s.packets ? `${s.problem} The ${count(s.packets)} packets before that point are complete and were used. ${count(s.bytesLeft)} bytes at the end could not be read.` : `${s.problem} Not one complete packet is in it.`, suggestion: "Ask the source whether a complete copy exists." });
     if (item.clockOffsetNs !== "0") add({ ...(old.get("clock") ?? { id: "clock", kind: "clock", title: "The collection clock was wrong", text: "" }), state: "resolved" } as Problem);
     else if (s.clock && absBig(BigInt(s.clock.medianNs)) >= 5_000_000_000n) {
       const seconds = Math.round(Number(BigInt(s.clock.medianNs)) / 1e9);

@@ -132,7 +132,14 @@ const whole = (v: Value) => {
 export function toSql(n: Node, names: Names): string {
   switch (n.k) {
     case "and": return `(${toSql(n.a, names)} AND ${toSql(n.b, names)})`;
-    case "or": return `(${toSql(n.a, names)} OR ${toSql(n.b, names)})`;
+    case "or": {
+      // A pasted list of addresses becomes one look-up instead of thousands of comparisons.
+      const all: Node[] = [], lists = new Map<string, string[]>(), rest: string[] = [];
+      const spread: Node[] = [n];
+      while (spread.length) { const x = spread.pop()!; if (x.k === "or") spread.push(x.b, x.a); else all.push(x); }
+      for (const x of all) if (x.k === "cmp" && x.op === "==" && plainIp(x.field, x.value)) lists.set(x.field, [...(lists.get(x.field) ?? []), x.value.text]); else rest.push(toSql(x, names));
+      return `(${[...[...lists].map(([f, l]) => ipList(f, l)), ...rest].join(" OR ")})`;
+    }
     case "not": return `(NOT ${toSql(n.a, names)})`;
     case "has": return has(n.field);
     case "in": {
@@ -143,11 +150,15 @@ export function toSql(n: Node, names: Names): string {
       // Long lists of plain numbers are common for proofs, so give the database one list.
       if (each.length > 8 && OWN[n.field]?.type === "num" && n.values.every((v) => !Array.isArray(v)))
         return `(${OWN[n.field].column} IN (${n.values.map((v) => whole(v as Value)).join(",")}))`;
+      if (n.values.length && n.values.every((v) => !Array.isArray(v) && plainIp(n.field, v))) return ipList(n.field, n.values.map((v) => (v as Value).text));
       return each.length ? `(${each.join(" OR ")})` : "false";
     }
     case "cmp": return compare(n.field, n.op, n.value, names);
   }
 }
+
+const plainIp = (field: string, v: Value) => ["ip.addr", "ip.src", "ip.dst"].includes(field) && !v.quoted && /^\d+\.\d+\.\d+\.\d+$/.test(v.text);
+const ipList = (field: string, l: string[]) => { const set = [...new Set(l)].map(quote).join(","); return both(field, (f) => `(COALESCE(${BY_FIELD.get(f)!.column} IN (${set}), false) OR (id IN (SELECT id FROM more WHERE field=${quote(f)} AND value IN (${set}))))`, " OR "); };
 
 const both = (field: string, make: (f: string) => string, glue: string) => {
   const p = PAIRS[field] ?? PAIR_OWN[field];

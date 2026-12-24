@@ -75,7 +75,7 @@ export async function tellStory(c: Case, found: Found & { alerts: Alert[] }): Pr
       const taken = login ? found.files.filter((f) => f.item === a.item && f.to === a.who && f.from === login.data.host && within(login.start, f.ts, 3600)) : [];
       const big = taken.sort((x, y) => y.size - x.size)[0];
       event(`story-${a.id}`, login ? [a, login] : [a], login ? `${a.whoName} searches the network and logs in to a file server` : a.title,
-        `${a.sentence}${login ? ` At ${clock(login.start).slice(11)} it logged in to ${login.data.host} as ${login.data.user}, with a password anyone could read.` : ""}${big ? ` It then copied ${big.name} (${mb(big.size)}).` : ""}`, { files: taken.map((f) => f.id) });
+        `${a.sentence}${login ? ` At ${clock(login.start).slice(11)} it logged in to ${login.data.host} as ${login.data.user}, with a password that was sent unencrypted.` : ""}${big ? ` It then copied ${plural(taken.length, "file")}: ${taken.slice(0, 5).map((f) => `${f.name} (${mb(f.size)}, ${clock(f.ts).slice(11)})`).join(", ")}${taken.length > 5 ? " and others" : ""}.` : ""}`, { files: taken.map((f) => f.id) });
       if (big) { out[out.length - 1].proofs.push({ label: `Copy of ${big.name}`, item: big.item, proof: await prove(c, big.filter) }); }
       continue;
     }

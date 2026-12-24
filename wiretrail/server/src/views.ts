@@ -227,8 +227,10 @@ export async function graph(c: Case, everything: boolean) {
   const node = (item: number, ip: string, t: number) => {
     const id = nodeId(item, ip);
     let n = nodes.get(id);
-    const label = names(item, ip);
-    if (!n) nodes.set(id, (n = { id, kind: local.has(`${item}/${ip}`) || priv(ip) ? "device" : "server", label, sub: label === ip ? "" : ip, items: [], t0: t, weight: 0, key: false, link: { kind: local.has(`${item}/${ip}`) ? "device" : "address", id: ip, item: c.letterOf(item) } }));
+    // An inside address without a name here may have one in another capture. Say where the name comes from: the two could be different networks.
+    let label = names(item, ip);
+    if (!n && label === ip && priv(ip)) for (const i of c.items) { const other = names(c.names.item(i.letter)!, ip); if (other !== ip) { label = `${ip}, in ${i.letter} ${other}`; break; } }
+    if (!n) nodes.set(id, (n = { id, kind: local.has(`${item}/${ip}`) || priv(ip) ? "device" : "server", label, sub: label.startsWith(ip) ? "" : ip, items: [], t0: t, weight: 0, key: false, link: { kind: local.has(`${item}/${ip}`) ? "device" : "address", id: ip, item: c.letterOf(item) } }));
     if (n.label === ip && label !== ip) { n.label = label; n.sub = ip; }
     if (!n.items.includes(c.letterOf(item))) n.items.push(c.letterOf(item));
     n.t0 = Math.min(n.t0, t);

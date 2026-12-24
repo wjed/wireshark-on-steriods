@@ -85,7 +85,7 @@ export async function matchDevices(c: Case, accounts: AccountFact[], links: Link
     if (x.local && y.local && x.mac !== y.mac) {
       const invented = [x, y].filter((d) => madeUp(d.mac));
       m.against.push({ kind: "Hardware address", points: invented.length ? -3 : -15, proofs: [x, y].map((d) => ({ item: c.letterOf(d.item), filter: `wr.item == "${c.letterOf(d.item)}" && eth.src == ${d.mac}` })),
-        text: `Different hardware addresses: ${x.mac} and ${y.mac}.${invented.length ? ` ${invented.map((d) => d.mac).join(" and ")} is marked as made up by the device itself, which phones and laptops do on Wi-Fi.` : ""}` });
+        text: `Different hardware addresses: ${x.mac} and ${y.mac}.${invented.length ? ` ${invented.map((d) => d.mac).join(" and ")} ${invented.length === 1 ? "is" : "are"} marked as made up by the device itself, which phones and laptops do on Wi-Fi.` : ""}` });
     }
     if (x.local && y.local) {
       const both = await f.one<{ n: number; first: string | null }>(`SELECT count(*)::INTEGER n, min(m)::VARCHAR first FROM (SELECT ts//60000000000 m FROM packets WHERE item=${x.item} AND src=${quote(x.ip)} INTERSECT SELECT ts//60000000000 FROM packets WHERE item=${y.item} AND src=${quote(y.ip)})`);

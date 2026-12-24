@@ -10,6 +10,8 @@ export interface FieldSpec {
 const f = (field: string, type: FieldSpec["type"] = "text", column = field.replace(/^_ws\.col\./, "col_").replace(/[.-]/g, "_").toLowerCase()): FieldSpec => ({ column, field, type });
 
 export const FIELDS: FieldSpec[] = [
+  // What Wireshark shows as source and destination, for links that are neither Ethernet nor IP: Wi-Fi, USB, Bluetooth.
+  f("_ws.col.def_src"), f("_ws.col.def_dst"),
   f("frame.protocols"), f("_ws.col.protocol"), f("_ws.col.info"), f("_ws.malformed"),
   f("eth.src", "mac"), f("eth.dst", "mac"),
   f("ip.src", "ip"), f("ip.dst", "ip"), f("ip.proto", "num"), f("ipv6.src", "ip"), f("ipv6.dst", "ip"),

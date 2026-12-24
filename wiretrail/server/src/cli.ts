@@ -24,7 +24,7 @@ export async function takeIn(folder: string, id: string, opts: { decide?: boolea
   if (opts.decide) {
     for (const i of c.items) if (i.problems.some((p) => p.kind === "clock" && p.state === "open")) c.applyClock(i.letter, "intake");
     await c.settled();
-    for (const i of c.items) if (i.problems.some((p) => p.kind === "sealed" && p.state === "open")) c.decideSealed(i.letter, false, "The order does not cover these hours. No extension was requested.", "review");
+    for (const i of c.items) if (i.problems.some((p) => p.kind === "sealed" && p.state === "open")) c.decideSealed(i.letter, false, "Set while the demonstration was prepared: the order does not cover these hours.", "review");
   }
   return c;
 }
@@ -69,11 +69,26 @@ async function aiTest(id: string) {
     ["Show web requests with the POST method.", 'http.request.method == "POST"'], ["Which machines asked for an address with DHCP?", "dhcp"], ["What went from the relay server 203.0.113.80 to 192.0.2.150?", "ip.src == 203.0.113.80 && ip.dst == 192.0.2.150"], ["Show traffic on port 25.", "tcp.port == 25"],
     ["What did the backup server 10.20.1.30 send on March 7?", 'ip.src == 10.20.1.30 && frame.time >= "2026-03-07 00:00:00" && frame.time < "2026-03-08 00:00:00"'], ["Show everything in the relay server capture.", 'wr.item == "C"'], ["Show the login to the web mail.", 'http.request.uri contains "login"'], ["Which packets mention the file KB-7_sensor_head_design.zip in an FTP command?", 'ftp.request.arg contains "KB-7_sensor_head_design.zip"'],
   ];
+  // About another case, in the words of an investigator, and written after everything else.
+  const MUSEUM: [string, string][] = [
+    ["What did the facilities computer MHM-FAC-02 send to telemetry.climate-sync.example?", "ip.src == 10.60.10.52 && ip.dst == 198.51.100.23"], ["Show me everything between 2:10 and 2:20 in the morning on May 16.", 'frame.time >= "2026-05-16 02:10:00" && frame.time < "2026-05-16 02:20:00"'],
+    ["When did the guard's computer MHM-SEC-01 talk to the video system 10.60.20.5?", "ip.addr == 10.60.10.12 && ip.addr == 10.60.20.5"], ["Show the chat messages.", "wr.proto == \"IRC\""], ["Show the commands to the door controller 10.60.20.100.", "ip.dst == 10.60.20.100"],
+    ["Which files did MHM-FAC-02 copy from the file server 10.60.1.20?", "ip.addr == 10.60.10.52 && ip.addr == 10.60.1.20"], ["What did LT-FINCH do in the museum on Wednesday afternoon?", "ip.addr == 10.60.50.23"], ["Show the phone call from the motel.", "sip || rtp"],
+    ["Who logged in as r.okafor?", 'http.authbasic contains "r.okafor"'], ["What did camera 5 send on May 16?", 'ip.src == 10.60.20.25 && frame.time >= "2026-05-16 00:00:00" && frame.time < "2026-05-17 00:00:00"'], ["Which name lookups contained paperlantern?", 'dns.qry.name contains "paperlantern"'], ["Show the message that was sent to curator@velvetmarch.example.", 'urlencoded-form.value contains "curator@velvetmarch.example"'],
+  ];
+  // Written after the model had been given the findings, and never used to change anything.
+  const LAST: [string, string][] = [
+    ["Show the scan of the network.", 'wr.item == "A" && ip.addr == 10.60.10.52 && tcp.len == 0 && frame.time >= "2026-05-12 22:04:00" && frame.time < "2026-05-12 22:06:30"'], ["Where did the floor plan go? Show the upload.", "ip.addr == 10.60.10.52 && ip.addr == 203.0.113.150"], ["What did the guard's computer do on May 15?", 'ip.addr == 10.60.10.12 && frame.time >= "2026-05-15 00:00:00" && frame.time < "2026-05-16 00:00:00"'],
+    ["Which cameras stopped sending?", "ip.src in {10.60.20.25, 10.60.20.26, 10.60.20.27}"], ["Show everything LT-FINCH sent.", "ip.src == 10.60.50.23 || ip.src == 10.88.0.31"], ["Show all web requests to post.driftwood.example.", 'http.host == "post.driftwood.example" && http.request'], ["Which computers asked for the time (NTP)?", "udp.port == 123"],
+    ["Show the log messages that mention r.okafor.", 'wr.proto == "Syslog" && _ws.col.info contains "r.okafor"'], ["What came from telemetry.climate-sync.example after midnight on May 16?", 'ip.src == 198.51.100.23 && frame.time >= "2026-05-16 00:00:00"'], ["Show the program that was downloaded.", "ip.addr == 10.60.10.52 && ip.addr == 192.0.2.44"], ["What did magpie write from home?", "ip.src == 198.51.100.231 && tcp.port == 6667"], ["Show TLS connections to drop.paperlantern.example.", "ip.addr == 203.0.113.150 && tls"],
+  ];
+  if (process.argv.includes("--last")) QUESTIONS.splice(0, QUESTIONS.length, ...LAST);
+  if (process.argv.includes("--museum")) QUESTIONS.splice(0, QUESTIONS.length, ...MUSEUM);
   if (process.argv.includes("--fresh")) QUESTIONS.splice(0, QUESTIONS.length, ...FRESH);
   const t0 = performance.now();
   await ai.start();
   console.log("model ready after", ((performance.now() - t0) / 1000).toFixed(0), "s:", (await ai.status()).model);
-  let right = 0, first = 0, valid = 0;
+  let near = 0, right = 0, first = 0, valid = 0;
   const times: number[] = [];
   for (const [q, want] of QUESTIONS) {
     const r = await ai.ask(c, q).catch((e) => ({ filter: "", tries: [], seconds: 0, error: e.message }) as any);
@@ -81,10 +96,11 @@ async function aiTest(id: string) {
     if (r.tries[0] && !r.tries[0].problem) first++;
     let score = 0;
     if (r.filter) { valid++; const x = (await c.where(r.filter)).sql, y = (await c.where(want)).sql, n = await c.facts.one(`SELECT count(*) FILTER ((${x}) AND (${y}))::INTEGER b, count(*) FILTER (${x})::INTEGER x, count(*) FILTER (${y})::INTEGER y FROM packets`); score = n.b ? (2 * n.b) / (n.x + n.y) : 0; }
-    if (score > 0.97) right++;
+    if (score > 0.97) right++; else if (score > 0.4) near++;
     console.log(score > 0.97 ? "  right" : `  ${score.toFixed(2)} `, `${r.seconds}s`, q, "\n         ", r.filter || r.error || JSON.stringify(r.tries));
   }
-  console.log(`filters: ${valid} of ${QUESTIONS.length} accepted by the engine, ${first} at the first try, ${right} select the right packets. Middle time ${[...times].sort((a, b) => a - b)[times.length >> 1]} s`);
+  console.log(`filters: ${valid} of ${QUESTIONS.length} accepted by the engine, ${first} at the first try, ${right} select exactly the right packets, ${near} more a good part of them or somewhat too many. Middle time ${[...times].sort((a, b) => a - b)[times.length >> 1]} s`);
+  if (process.argv.includes("--no-drafts")) { ai.stop(); c.close(); stopEngines(); process.exit(0); }
   let kept = 0, all = 0;
   for (const e of c.analysis!.story) if (e.alerts.length) { const d = await ai.draft(c, e.id).catch((x) => { console.log("  draft failed:", x.message); return null; }); if (!d) continue; console.log(`\n${e.title} (${d.seconds}s)`); for (const x of d.claims) { all++; if (x.ok) kept++; console.log(x.ok ? "   ok  " : "   DROP", x.text, x.ok ? "" : `<- ${x.why}`); } }
   console.log(`drafts: ${kept} of ${all} claims match their facts`);

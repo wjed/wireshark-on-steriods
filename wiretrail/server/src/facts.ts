@@ -121,7 +121,7 @@ export class Facts {
     const select = FIELDS.map((f) =>
       f.field === "tcp.stream" || f.field === "udp.stream" ? `CASE WHEN r.${f.column} IS NOT NULL THEN ck.s END AS ${f.column}` : f.type === "num" || f.type === "big" ? `${numeric(`r.${f.column}`, TYPE[f.type])} AS ${f.column}` : f.type === "real" ? `TRY_CAST(${first(`r.${f.column}`)} AS DOUBLE) AS ${f.column}`
         : f.type === "flag" ? `(r.${f.column} IS NOT NULL) AS ${f.column}` : f.type === "text" ? `r.${f.column}` : `${first(`r.${f.column}`)} AS ${f.column}`).join(", ");
-    const a = (v: string) => `COALESCE(${first(`r.ip_${v}`)}, ${first(`r.ipv6_${v}`)}, ${v === "src" ? first("r.arp_src_proto_ipv4") : first("r.arp_dst_proto_ipv4")}, ${first(`r.eth_${v}`)})`;
+    const a = (v: string) => `COALESCE(${first(`r.ip_${v}`)}, ${first(`r.ipv6_${v}`)}, ${v === "src" ? first("r.arp_src_proto_ipv4") : first("r.arp_dst_proto_ipv4")}, ${first(`r.eth_${v}`)}, ${first(`r.col_def_${v}`)})`;
     const port = (v: string) => `COALESCE(${numeric(`r.tcp_${v}`)}, ${numeric(`r.udp_${v}`)})`;
     // Every conversation gets a number of its own, because the decoder counts from 0 in each part. The stream
     // numbers (s) are counted again over the whole item, in order of appearance, as Wireshark does on one file.

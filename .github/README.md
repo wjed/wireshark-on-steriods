@@ -59,7 +59,7 @@ Investigators, auditors, public prosecutors and incident responders share a prob
 - **Evidence stays evidence.** Files are hashed before anything else happens, kept as read-only copies, and every step goes into a log in which each entry contains the hash of the one before.
 - **It respects the limits of an order.** Packets outside the authorized dates are sealed. If only addressing may be read, content is removed before decoding. If an order covers one device, everyone else's content stays hidden. A second role has to decide on exceptions, with a written reason.
 - **It works offline.** No cloud, no account, no telemetry. It can run on a computer that has never been connected.
-- **It says what it does not know.** Alerts name innocent explanations. A device is not called a person. "Probably the same device" shows the evidence for and against.
+- **It says what it does not know.** Alerts name innocent explanations. [What the detectors miss](../wiretrail/docs/WHAT-IT-MISSES.md) was measured and is written down. A device is not called a person. "Probably the same device" shows the evidence for and against.
 - **It can be inspected.** The source is open, free of charge, and people who know Wireshark can use it on the first day.
 
 More on this, and on what is still missing before real use, is in [For government teams](../wiretrail/docs/FOR-GOVERNMENT.md). In short: it is a demonstration. It has no logins, no accreditation, and no independent security test yet.

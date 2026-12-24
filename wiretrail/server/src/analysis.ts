@@ -18,10 +18,10 @@ import { tellStory, type StoryEvent } from "./story.ts";
 export interface Proof { filter: string; count: number; digest: string; first: { item: string; num: number } | null }
 export interface FileFact {
   id: string; item: string; conv: number; num: number; name: string; size: number; sha256: string; type: string; via: string; host: string; uri: string;
-  from: string; to: string; ts: string; inside: string; program: boolean; filter: string;
+  from: string; to: string; ts: string; inside: string; program: boolean; filter: string; /** Programs named in an archive's table of contents. */ holds?: string[];
 }
-export interface CallFact { id: string; item: string; from: string; to: string; ts: string; seconds: number; answered: boolean; audio: string; streams: number; filter: string; caller: string; callId: string; end: string }
-export interface AccountFact { item: string; service: string; user: string; host: string; client: string; num: number; ts: string; clear: boolean; secretLength: number; filter: string; /** For accounts named in a cookie: the browser that sent it, and when it did so last. */ agent?: string; until?: string }
+export interface CallFact { id: string; item: string; from: string; to: string; ts: string; seconds: number; answered: boolean; /** The recording ends, or loses the call, before it shows whether anybody answered. */ unclear?: boolean; audio: string; streams: number; filter: string; caller: string; callId: string; end: string }
+export interface AccountFact { item: string; service: string; user: string; host: string; client: string; num: number; ts: string; clear: boolean; secretLength: number; filter: string; /** For accounts named in a cookie: the browser that sent it, and when it did so last. */ agent?: string; until?: string; /** How often it was used from this client, if one entry stands for many requests. */ n?: number }
 export interface Analysis {
   version: number; at: string; files: FileFact[]; calls: CallFact[]; accounts: AccountFact[]; alerts: Alert[]; matches: Match[]; links: Links; /** Missing in cases that were analyzed before captures could be compared. */ merge?: Merge; /** Missing in cases that were analyzed before chats could be read. */ talks?: Talk[]; story: StoryEvent[]; notes: string[]; seconds: Record<string, number>;
 }
@@ -39,7 +39,7 @@ export function convFilter(letter: string, v: { a: string; b: string; aport: num
   return `wr.item == "${letter}" && ${ip}.addr == ${v.a} && ${ip}.addr == ${v.b}${ports} && frame.number >= ${v.first_num} && frame.number <= ${v.last_num}`;
 }
 
-const PRIVATE = `(starts_with(x,'10.') OR starts_with(x,'192.168.') OR regexp_matches(x,'^172\\.(1[6-9]|2[0-9]|3[01])\\.') OR starts_with(x,'fe80:') OR starts_with(x,'fd') OR starts_with(x,'fc'))`;
+const PRIVATE = `(starts_with(x,'10.') OR starts_with(x,'192.168.') OR regexp_matches(x,'^172\\.(1[6-9]|2[0-9]|3[01])\\.') OR starts_with(x,'127.') OR starts_with(x,'169.254.') OR regexp_matches(x,'^::1$') OR starts_with(x,'fe80:') OR starts_with(x,'fd') OR starts_with(x,'fc'))`;
 export const isPrivate = (column: string) => PRIVATE.replaceAll("(x,", `(${column},`);
 
 async function tables(c: Case) {
@@ -74,7 +74,7 @@ async function tables(c: Case) {
   await run(`CREATE OR REPLACE TABLE leases AS SELECT item, COALESCE(split_part(dhcp_hw_mac_addr, '\x1f', 1), eth_src) mac, dhcp_option_hostname AS name, min(num) num, count(*)::INTEGER n FROM packets WHERE dhcp_option_hostname IS NOT NULL GROUP BY 1,2,3`);
   await run(`CREATE OR REPLACE TABLE hosts AS WITH s AS (
       SELECT item, src ip, mode(eth_src) mac, count(*)::INTEGER po, sum(len)::BIGINT bo, min(ts) t0, max(ts) t1, max(flag)::INTEGER flag FROM packets WHERE src LIKE '%.%' OR src LIKE '%:%:%' GROUP BY 1,2),
-    d AS (SELECT item, dst ip, count(*)::INTEGER pi, sum(len)::BIGINT bi FROM packets GROUP BY 1,2),
+    d AS (SELECT item, dst ip, count(*)::INTEGER pi, sum(len)::BIGINT bi FROM packets WHERE dst IS DISTINCT FROM src GROUP BY 1,2),
     n AS (SELECT item, ip, arg_max(name, n) AS name FROM ipnames GROUP BY 1,2),
     l AS (SELECT item, mac, arg_max(name, n) AS name FROM leases GROUP BY 1,2)
     SELECT s.item, s.ip, s.mac, NOT COALESCE(m.router, true) AS local, CASE WHEN COALESCE(m.router, true) THEN COALESCE(n.name,'') ELSE COALESCE(l.name, n.name, '') END AS name,
@@ -97,7 +97,7 @@ export async function hostNames(c: Case): Promise<(item: number, ip: string) => 
 const PROGRAM = /\.(exe|msi|dll|scr|ps1|bat|cmd|com|jar|js|vbs|hta|apk)$/i;
 /** Whether a recovered file is a program. Every web page brings scripts, and old web servers answer from addresses that end in .dll, .com or .exe. Neither is a download. */
 export function isProgram(name: string, data: Buffer, web: boolean, named: boolean): boolean {
-  if (data.subarray(0, 2).toString("latin1") === "MZ") return true;
+  if (data.subarray(0, 2).toString("latin1") === "MZ" || /^(\x7fELF|\xcf\xfa\xed\xfe|\xca\xfe\xba\xbe)/.test(data.subarray(0, 4).toString("latin1"))) return true;   // Windows, Linux, Mac
   if (!PROGRAM.test(name)) return false;
   if (!web) return true;
   if (/\.js$/i.test(name)) return named;       // only if the server sent it as a file to save
@@ -111,8 +111,8 @@ async function recoverFiles(c: Case, notes: string[]): Promise<FileFact[]> {
   const dir = path.join(c.dir, "derived", "objects");
   fs.mkdirSync(dir, { recursive: true });
   const picks = await c.facts.rows<{ conv: number; kind: string; bytes: number }>(`
-    SELECT conv, 'http' kind, sum(len)::BIGINT bytes FROM packets WHERE flag=0 AND conv IN (SELECT conv FROM packets WHERE flag=0 AND http_content_type IS NOT NULL
-      AND (NOT regexp_matches(http_content_type, '^(text/|application/(x-www-form-urlencoded|json|javascript|ocsp))', 'i') OR TRY_CAST(http_content_length_header AS BIGINT) > 1000000)) GROUP BY 1
+    SELECT conv, 'http' kind, sum(len)::BIGINT bytes FROM packets WHERE flag=0 AND (conv IN (SELECT conv FROM packets WHERE flag=0 AND http_content_type IS NOT NULL
+      AND (NOT regexp_matches(http_content_type, '^(text/|application/(x-www-form-urlencoded|json|javascript|ocsp))', 'i') OR TRY_CAST(http_content_length_header AS BIGINT) > 1000000)) OR conv IN (SELECT conv FROM packets WHERE flag=0 AND regexp_matches(split_part(http_request_uri, '?', 1), '\\.(exe|msi|dll|scr|ps1|bat|cmd|vbs|hta|apk|jar)$', 'i'))) GROUP BY 1
     UNION ALL SELECT conv, 'ftp-data', sum(len)::BIGINT FROM packets WHERE flag=0 AND contains(frame_protocols, ':ftp-data') GROUP BY 1
     UNION ALL SELECT conv, 'smb', sum(len)::BIGINT FROM packets WHERE flag=0 AND smb2_filename IS NOT NULL GROUP BY 1
     UNION ALL SELECT conv, 'tftp', sum(len)::BIGINT FROM packets WHERE flag=0 AND contains(frame_protocols, ':tftp') GROUP BY 1 ORDER BY 3 DESC`);
@@ -147,8 +147,9 @@ async function recoverFiles(c: Case, notes: string[]): Promise<FileFact[]> {
             if (!fs.existsSync(stored)) fs.writeFileSync(stored, f.data);
             const given = !f.name && job.kind === "http" ? await headerName(s, o.pkt) : "";
             if (given) name = given;
-            const label = f.name || name || "(no name)";
-            out.push({ ...base, id: `${item.letter}-${num}-${sha256.slice(0, 8)}`, name: label, size: f.data.length, sha256, type: f.inside ? "form upload" : o.type || kindOf(f.data), inside: f.inside, program: isProgram(label, f.data, job.kind === "http" && !f.inside, !!given) });
+            // Which files an archive holds stands in its table of contents. Reading that opens none of them.
+            const inside = zipNames(f.data).filter((x) => PROGRAM.test(x) && !/\.js$/i.test(x)), label = f.name || name || "(no name)";
+            out.push({ ...base, id: `${item.letter}-${num}-${sha256.slice(0, 8)}`, name: label, size: f.data.length, sha256, type: f.inside ? "form upload" : o.type || kindOf(f.data), inside: f.inside, program: isProgram(label, f.data, job.kind === "http" && !f.inside, !!given) || (!f.inside && inside.length > 0), ...(inside.length ? { holds: inside.slice(0, 5) } : {}) });
           }
         }
       });
@@ -180,6 +181,15 @@ async function headerName(s: { call(m: string, p: object, t?: number): Promise<a
   return /content-disposition:[^,]*?filename="?([^"\\;]+)/i.exec((r?.[0]?.c ?? []).join("\n"))?.[1]?.trim() ?? "";
 }
 
+/** The names in a zip archive's table of contents. */
+export function zipNames(d: Buffer): string[] {
+  if (d.length < 22 || d.readUInt32LE(0) !== 0x04034b50) return [];
+  const end = d.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6])), out: string[] = [];
+  if (end < 0 || end + 22 > d.length) return [];
+  for (let at = d.readUInt32LE(end + 16), n = 0; n < 5000 && at + 46 <= d.length && d.readUInt32LE(at) === 0x02014b50; n++) { const len = d.readUInt16LE(at + 28); out.push(d.toString("utf8", at + 46, Math.min(d.length, at + 46 + len))); at += 46 + len + d.readUInt16LE(at + 30) + d.readUInt16LE(at + 32); }
+  return out;
+}
+
 /** Takes the files out of a multipart web form. */
 export function unpackForm(data: Buffer): { name: string; data: Buffer; inside: string }[] {
   if (data.subarray(0, 2).toString("latin1") !== "--") return [{ name: "", data, inside: "" }];
@@ -205,13 +215,13 @@ export function unpackForm(data: Buffer): { name: string; data: Buffer; inside: 
 async function findCalls(c: Case, notes: string[]): Promise<CallFact[]> {
   fs.mkdirSync(path.join(c.dir, "derived", "objects"), { recursive: true });
   const rows = await c.facts.rows(`SELECT item, sip_call_id id, min(num) num, min(ts)::VARCHAR ts, arg_min(sip_from_user, num) f, arg_min(sip_to_user, num) t, arg_min(src, num) caller,
-      min(ts) FILTER (sip_status_code=200 AND contains(frame_protocols, ':sdp'))::VARCHAR up, max(ts) FILTER (sip_method='BYE')::VARCHAR bye, max(ts)::VARCHAR last, mode(part)::INTEGER part
+      min(ts) FILTER (sip_status_code=200 AND contains(frame_protocols, ':sdp'))::VARCHAR up, max(ts) FILTER (sip_method='BYE')::VARCHAR bye, bool_or(sip_status_code >= 300 OR sip_method IN ('CANCEL','BYE')) AS ended, max(ts)::VARCHAR last, mode(part)::INTEGER part
     FROM packets WHERE sip_call_id IS NOT NULL GROUP BY 1,2 HAVING count(*) FILTER (sip_method='INVITE') > 0 ORDER BY min(ts)`);
   const out: CallFact[] = [];
   for (const r of rows) {
     const item = c.items[r.item - 1];
     const call: CallFact = {
-      id: crypto.createHash("sha1").update(`${item.letter}${r.id}`).digest("hex").slice(0, 12), item: item.letter, from: r.f ?? "?", to: r.t ?? "?", ts: r.ts, answered: !!r.up,
+      id: crypto.createHash("sha1").update(`${item.letter}${r.id}`).digest("hex").slice(0, 12), item: item.letter, from: r.f ?? "?", to: r.t ?? "?", ts: r.ts, answered: !!r.up, unclear: !r.up && !r.ended,
       seconds: r.up ? Number(BigInt(r.bye ?? r.last) - BigInt(r.up)) / 1e9 : 0, audio: "", streams: 0, caller: r.caller, callId: r.id, end: r.bye ?? r.last, filter: `wr.item == "${item.letter}" && sip.Call-ID == "${r.id}"`,
     };
     if (r.up) {
@@ -253,25 +263,54 @@ function mixWav(tracks: Buffer[]): Buffer | null {
   return Buffer.concat([h, body]);
 }
 
+/** Names that web pages give to the field for the password, in some languages. */
+const SECRET = "(pass_?w(or)?d|passwort|passphrase|pwd|kennwort|contrase|motdepasse|mot_de_passe|senha|wachtwoord)|(^|\x1f)(pass|mdp|clave)(\x1f|$)";
 const COOKIE_MAIL = "[A-Za-z0-9._+-]{2,64}(?:@|%40)[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,10}";
 
 async function findAccounts(c: Case): Promise<AccountFact[]> {
   const out: AccountFact[] = [];
   const add = (r: any, service: string, user: string, clear: boolean, secret: number, test: string) =>
-    out.push({ item: c.letterOf(r.item), service, user, host: r.host ?? r.dst, client: r.src, num: r.num, ts: r.ts, clear, secretLength: secret, filter: `wr.item == "${c.letterOf(r.item)}" && ${test}` });
+    out.push({ ...(r.uses ? { n: r.uses, until: r.last } : {}), item: c.letterOf(r.item), service, user, host: r.host ?? r.dst, client: r.src, num: r.num, ts: r.ts, clear, secretLength: secret, filter: `wr.item == "${c.letterOf(r.item)}" && ${test}` });
   const ftp = await c.facts.rows(`SELECT item, conv, min(num) num, min(ts)::VARCHAR ts, any_value(src) src, any_value(dst) dst, max(ftp_request_arg) FILTER (upper(ftp_request_command)='USER') u, max(length(ftp_request_arg)) FILTER (upper(ftp_request_command)='PASS') p,
     max(num) FILTER (upper(ftp_request_command)='PASS') pn FROM packets WHERE ftp_request_command IN ('USER','PASS') GROUP BY 1,2`);
   for (const r of ftp) if (r.u) add(r, "FTP", r.u, !!r.p, r.p ?? 0, `ftp && frame.number in {${[r.num, r.pn].filter(Boolean).join(", ")}}`);
-  const forms = await c.facts.rows(`SELECT item, num, ts::VARCHAR ts, src, dst, http_host host, urlencoded_form_key k, urlencoded_form_value v FROM packets WHERE regexp_matches(urlencoded_form_key, '(^|\x1f)(password|passwd|pass|pwd)(\x1f|$)', 'i')`);
+  const forms = await c.facts.rows(`SELECT item, num, ts::VARCHAR ts, src, dst, http_host host, urlencoded_form_key k, urlencoded_form_value v FROM packets WHERE regexp_matches(urlencoded_form_key, ${quote(SECRET)}, 'i')`);
   for (const r of forms) {
     const keys = String(r.k).split("\x1f"), values = String(r.v ?? "").split("\x1f");
-    const at = (re: RegExp) => { const i = keys.findIndex((k) => re.test(k)); return i < 0 ? "" : values[i] ?? ""; };
-    add(r, "Web form", at(/^(user(name)?|login|email|account|id)$/i) || "(no user name)", true, at(/^(password|passwd|pass|pwd)$/i).length, `http && frame.number == ${r.num}`);
+    const at = (re: RegExp) => { const i = keys.findIndex((k) => re.test(k)); return i < 0 ? "" : values[i] ?? ""; }, secret = at(new RegExp(SECRET, "i"));
+    if (!secret) continue;
+    add(r, "Web form", at(/(^|[_\-\[.])(user_?(name|id|login)?|log(in)?(_?name)?|e?-?mail(_?address)?|account(_?name)?|uid|benutzer(name)?|usuario|utilisateur|identifiant)\]?$|^id$/i) || "(no user name)", true, secret.length, `http && frame.number == ${r.num}`);
   }
-  const basic = await c.facts.rows(`SELECT item, min(num) num, min(ts)::VARCHAR ts, src, dst, any_value(http_host) host, http_authbasic a FROM packets WHERE http_authbasic IS NOT NULL GROUP BY item, src, dst, http_authbasic`);
-  for (const r of basic) add(r, "Web login", String(r.a).split(":")[0], true, String(r.a).split(":").slice(1).join(":").length, `http.authbasic && frame.number == ${r.num}`);
+  // A password in the address of a page is also written into histories and server logs.
+  const shown = await c.facts.rows(`SELECT item, num, ts::VARCHAR ts, src, dst, http_host host, http_request_uri u FROM packets WHERE flag=0 AND http_request_method IS NOT NULL AND regexp_matches(http_request_uri, '[?&](pass|passw(or)?d|pwd)=[^&]', 'i') ORDER BY id LIMIT 500`);
+  for (const r of shown) { const p = new URLSearchParams(String(r.u).split("?").slice(1).join("?")), get = (re: RegExp) => [...p].find(([k]) => re.test(k))?.[1] ?? "", secret = get(/^(pass|passw(or)?d|pwd)$/i); if (secret) add(r, "Web address", get(/^(user(name)?|login|usr|account|id|e?mail)$/i) || "(no user name)", true, secret.length, `http && frame.number == ${r.num}`); }
+  const basic = await c.facts.rows(`SELECT item, min(num) num, min(ts)::VARCHAR ts, src, dst, any_value(http_host) host, http_authbasic a, count(*)::INTEGER uses, max(ts)::VARCHAR AS last FROM packets WHERE http_authbasic IS NOT NULL GROUP BY item, src, dst, http_authbasic`);
+  for (const r of basic) add(r, "Web login", String(r.a).split(":")[0], true, String(r.a).split(":").slice(1).join(":").length, `wr.src == "${r.src}" && wr.dst == "${r.dst}" && http.authbasic contains "${String(r.a).split(":")[0].replace(/["\\]/g, "\\$&")}:"`);
   const pop = await c.facts.rows(`SELECT item, conv, min(num) num, min(ts)::VARCHAR ts, any_value(src) src, any_value(dst) dst, max(pop_request_parameter) FILTER (upper(pop_request_command)='USER') u, max(length(pop_request_parameter)) FILTER (upper(pop_request_command)='PASS') p FROM packets WHERE upper(pop_request_command) IN ('USER','PASS') GROUP BY 1,2`);
   for (const r of pop) if (r.u) add(r, "POP3", r.u, !!r.p, r.p ?? 0, `pop && frame.number >= ${r.num}`);
+  // IMAP and SMTP show the login in the text of the packet list. SMTP only wraps it in base64.
+  const lines = await c.facts.rows(`SELECT item, conv, num, ts::VARCHAR ts, src, dst, col_protocol p, col_info i FROM packets WHERE flag=0 AND ((col_protocol='IMAP' AND regexp_matches(col_info, '^Request: \\S+ LOGIN ', 'i')) OR (col_protocol='SMTP' AND regexp_matches(col_info, '^C: (AUTH PLAIN \\S|User: |Pass: )'))) ORDER BY id LIMIT 5000`), names = new Map<number, string>();
+  const plain = (b: string) => Buffer.from(b, "base64").toString("utf8");
+  for (const r of lines) {
+    const imap = /^Request: \S+ LOGIN ("(?:[^"\\]|\\.)*"|\S+) ("(?:[^"\\]|\\.)*"|\S+)/i.exec(r.i), auth = /^C: AUTH PLAIN (\S+)/.exec(r.i), part = /^C: (User|Pass): (\S+)/.exec(r.i), bare = (s: string) => s.replace(/^"|"$/g, "");
+    if (imap) add(r, "IMAP", bare(imap[1]), true, bare(imap[2]).length, `imap && frame.number == ${r.num}`);
+    else if (auth) { const [, user, pass] = plain(auth[1]).split("\0"); if (user && pass) add(r, "SMTP", user, true, pass.length, `smtp && frame.number == ${r.num}`); }
+    else if (part?.[1] === "User") names.set(r.conv, plain(part[2]));
+    else if (part && names.has(r.conv)) add(r, "SMTP", names.get(r.conv)!, true, plain(part[2]).length, `smtp && frame.number == ${r.num}`);
+  }
+  // Telnet has no login of its own: the server asks in words, and the person types, often letter by letter.
+  const typed = await c.facts.rows(`SELECT p.item, p.conv, p.num, p.ts::VARCHAR ts, p.src, p.dst, p.telnet_data d, v.a FROM packets p JOIN convs v USING (conv) WHERE p.flag=0 AND p.telnet_data IS NOT NULL ORDER BY p.conv, p.num LIMIT 60000`);
+  let conv = -1, asked = "", heard = "", buffer = "", user = "", told = false;
+  for (const r of typed) {
+    if (r.conv !== conv) { conv = r.conv; asked = heard = buffer = user = ""; told = false; }
+    const text = String(r.d).replace(/\x1f/g, "").replace(/\\r/g, "\r").replace(/\\n/g, "\n");
+    if (r.src !== r.a) { heard = (heard + text).slice(-200); if (/(pass ?word|passwort|kennwort)[^:\n]{0,20}:\s*$/i.test(heard)) { asked = "pass"; buffer = ""; } else if (/(login|user ?name|user|benutzer)[^:\n]{0,20}:\s*$/i.test(heard) && asked !== "user") { asked = "user"; buffer = ""; } continue; }
+    if (!asked) continue;
+    buffer += text; if (!/[\r\n]/.test(buffer)) continue;
+    const word = buffer.split(/[\r\n]/)[0].trim(); buffer = ""; heard = "";
+    if (asked === "user") user = word; else if (word && !told) { told = true; add(r, "Telnet", user || "(no user name)", true, word.length, `telnet && wr.conv == ${r.conv}`); }
+    asked = "";
+  }
   const sip = await c.facts.rows(`SELECT item, sip_from_user u, min(num) num, min(ts)::VARCHAR ts, arg_min(src, num) src, arg_min(dst, num) dst FROM packets WHERE sip_method='INVITE' GROUP BY 1,2`);
   for (const r of sip) if (r.u) add(r, "Phone", r.u, false, 0, `sip && frame.number == ${r.num}`);
   const mail = await c.facts.rows(`SELECT item, imf_from u, min(num) num, min(ts)::VARCHAR ts, arg_min(src, num) src, arg_min(dst, num) dst FROM packets WHERE imf_from IS NOT NULL GROUP BY 1,2`);
