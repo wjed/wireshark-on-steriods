@@ -184,7 +184,7 @@ on("GET", "/cases/:id/custody", async (x) => { const c = await openCase(x.p[0]);
 on("POST", "/cases/:id/verify", async (x) => (await openCase(x.p[0])).verifyEvidence(x.role, undefined));
 on("POST", "/cases/:id/check-again", async (x) => checkAgain(await openCase(x.p[0]), x.role));
 
-const OWN_FIELDS = [["wr.item", `${APP}: evidence item`], ["wr.conv", `${APP}: conversation number`], ["wr.addr", `${APP}: any address of the packet`], ["wr.src", `${APP}: source address`], ["wr.dst", `${APP}: destination address`], ["wr.proto", `${APP}: text of the Protocol column`], ["wr.app", `${APP}: protocol of the whole conversation`], ["wr.line", `${APP}: packets behind one line of Zeek`], ["wr.expert", `${APP}: one expert message, word for word`], ["frame.coloring_rule.name", "Coloring rule"]].map(([f, n]) => ({ f, n, t: 0 }));
+const OWN_FIELDS = [["wr.item", `${APP}: evidence item`], ["wr.conv", `${APP}: conversation number`], ["wr.addr", `${APP}: any address of the packet`], ["wr.src", `${APP}: source address`], ["wr.dst", `${APP}: destination address`], ["wr.proto", `${APP}: text of the Protocol column`], ["wr.app", `${APP}: protocol of the whole conversation`], ["wr.layer", `${APP}: a protocol in the list of layers`], ["wr.line", `${APP}: packets behind one line of Zeek`], ["wr.expert", `${APP}: one expert message, word for word`], ["frame.coloring_rule.name", "Coloring rule"]].map(([f, n]) => ({ f, n, t: 0 }));
 const sortOf = (x: Ctx) => ({ by: q(x, "sort") || "time", down: q(x, "down") === "1" });
 const q = (x: Ctx, name: string) => x.url.searchParams.get(name) ?? "";
 const int = (x: Ctx, name: string, fallback: number, max: number) => { const n = parseInt(q(x, name), 10); return Number.isFinite(n) ? Math.max(0, Math.min(max, n)) : fallback; };

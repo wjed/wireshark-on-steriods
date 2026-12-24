@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Case } from "../server/src/case.ts";
 import { DATA } from "../server/src/config.ts";
+import { sharkd } from "../server/src/engine.ts";
 import { firstLook, indicators, space } from "../server/src/leads.ts";
 import { packetDetail } from "../server/src/slices.ts";
 import { statistics } from "../server/src/stats.ts";
@@ -27,6 +28,7 @@ export async function volumeTest(file: string) {
   if (zeekVersion()) await time("Zeek", 900, async () => { const z = await startZeek(c, "analysis"); console.log(`        ${z.lines.toLocaleString("en-US")} lines, ${z.tied} of ${z.tieable} tied`); }), await time("a page of conn.log", 3, () => zeekLines(c, "conn", "", "", 1000, 200));
   clearInterval(watch);
   console.log(`        memory of the service: ${(peak / 1e9).toFixed(1)} GB at most. Data on disk: ${(fs.statSync(path.join(home, "derived", "facts.duckdb")).size / 1e9).toFixed(1)} GB of facts`);
+  await sharkd.forget("");
   c.close();
   fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 }

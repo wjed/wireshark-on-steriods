@@ -4,6 +4,7 @@
 //   node dist/tests.mjs full [case]       the two finished demo cases against their truth files
 //   node dist/tests.mjs any 40/0           every 40th sample capture through every screen
 //   node dist/tests.mjs volume <file>      one huge capture: how long everything takes
+//   node dist/tests.mjs samples             each sample shows what its description promises
 //   node dist/tests.mjs native <case> C,D  the rebuilt parts of Wireshark's window against tshark
 //   node dist/tests.mjs transform <case>   Zeek and the pipeline on a finished case
 //   node dist/tests.mjs split [1/4]       split against unsplit on Wireshark's own sample captures
@@ -18,8 +19,10 @@ import { volumeTest } from "./volume.ts";
 import { caseTests, serviceTests } from "./case.ts";
 import { Case } from "../server/src/case.ts";
 import { flowTests } from "./flow.ts";
+import { leadTests } from "./leads.ts";
 import { nativeTests } from "./native.ts";
 import { tally } from "./check.ts";
+import { sampleTests } from "./samples.ts";
 import { splitTest } from "./split.ts";
 import { transformTests } from "./transform.ts";
 import { unitTests } from "./unit.ts";
@@ -39,6 +42,8 @@ else if (what === "case") {
 } else if (what === "any") { const [e = "40", f = "0"] = /^\d/.test(arg) ? arg.split("/") : []; await anyFileTests(+e, +f, /^\d/.test(arg) ? "" : arg); }
 else if (what === "volume") await volumeTest(arg);
 else if (what === "native") { const c = await Case.open(arg); await nativeTests(c, (process.argv[4] ?? "C").split(",")); await sharkd.forget(""); c.close(); }
+else if (what === "samples") await sampleTests();
+else if (what === "leads") { const c = await Case.open(arg); await leadTests(c, JSON.parse(fs.readFileSync(path.join(DATA, "demo", arg, "truth.json"), "utf8"))); await sharkd.forget(""); c.close(); }
 else if (what === "transform") { const c = await Case.open(arg); await transformTests(c); await sharkd.forget(""); c.close(); }
 else if (what === "full") for (const id of ["silent-harbor", "copper-lantern"].filter((x) => arg === "1/1" || x === arg)) await caseTests(id, path.join(DATA, "demo", id, "truth.json"), true);
 else if (what === "split") {

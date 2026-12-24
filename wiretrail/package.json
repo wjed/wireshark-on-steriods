@@ -1,6 +1,6 @@
 {
   "name": "wiretrail",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Case analysis for network captures, built on the Wireshark engine. Demonstration software.",
   "license": "GPL-2.0-or-later",

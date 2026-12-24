@@ -8,7 +8,7 @@ import "./style.css";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Ctx, get, getPerson, getRole, href, qs, setApiRole, setPerson, send, useCase, useRoute, type Role } from "./api.ts";
-import { command, commandFor, menus, onProblem, run, shortcuts, useCommands, type Entry } from "./commands.ts";
+import { command, commandFor, menus, onProblem, showMenus, run, shortcuts, useCommands, type Entry } from "./commands.ts";
 import { FloatWindow, MenuBar, Palette, type Win } from "./menus.tsx";
 import { Assistant } from "./screens/assistant.tsx";
 import { OpenDialog, type Local } from "./screens/open.tsx";
@@ -77,7 +77,7 @@ function App({ boot }: { boot: any }) {
   const label = (x: any) => `${x.name}${x.deliveryFolder && !x.demo ? `, practice run ${/-live-(\d+)$/.exec(x.id)?.[1] ?? 1}` : ""}`;
   document.title = c.data ? `${c.data.info.name} | ${all.find((x) => x[0] === route.screen)?.[1] ?? ""} | ${brand.name}` : brand.name;
   const mark = { background: brand.marking.background, color: brand.marking.color }, on = route.screen === "explore";
-  const bar = menus(() => (cases ?? []).slice(0, 15).map((x): Entry => [`recent.${x.id}`, label(x)]), () => [...boot.samples.map((s: any): Entry => [`sample.${s.file}`, `${s.file.slice(0, 2)}  ${s.title}`]), "-", ["sample.huge", "Make a Huge Test Capture\u2026"]]);
+  const bar = showMenus(menus(() => (cases ?? []).slice(0, 15).map((x): Entry => [`recent.${x.id}`, label(x)]), () => [...boot.samples.map((s: any): Entry => [`sample.${s.file}`, `${s.file.slice(0, 2)}  ${s.title}`]), "-", ["sample.huge", "Make a Huge Test Capture\u2026"]]));
   const quickOpen = async (path: string, body: object) => { const before = getRole(); try { setApiRole("intake"); const c = await send("POST", path, body); setApiRole(before); await loadCases(); location.hash = href(c.id, "explore"); return c; } finally { setApiRole(before); } };
   useCommands({ ...Object.fromEntries(boot.samples.map((s: any) => [`sample.${s.file}`, { run: async () => { await quickOpen("/samples", { files: [s.file] }); say(s.look); } }])), "sample.huge": { run: () => win({ id: "huge", title: "Make a Huge Test Capture", w: 560, h: 330, body: <Huge open={async (m) => { await quickOpen("/samples/huge", { millions: m }); shut("huge"); }} /> }) } });
   useCommands(Object.fromEntries((cases ?? []).map((x) => [`recent.${x.id}`, { run: () => { location.hash = href(x.id, "explore"); }, on: x.id === caseId }])));

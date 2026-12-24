@@ -19,7 +19,7 @@ export interface Row { item: string; num: number; t: number; pt: number | null; 
 const FRESH = { time: "", names: null as boolean | null, colors: true, dark: false, details: true, bytes: true, minimap: true, zoom: 0, split: 56, tree: 52, widths: {} as Record<string, number>, cols: [] as string[] };
 type Prefs = typeof FRESH;
 const load = (): Prefs => { try { return { ...FRESH, ...JSON.parse(localStorage.getItem("window") ?? "{}") }; } catch { return FRESH; } };
-const WIDTH: Record<string, number> = { rel: 20, item: 30, no: 78, time: 216, src: 170, dst: 170, proto: 78, len: 62 };
+const WIDTH: Record<string, number> = { rel: 20, item: 42, no: 78, time: 216, src: 170, dst: 170, proto: 78, len: 62 };
 const HEAD: Record<string, string> = { rel: "", item: "Item", no: "No.", time: "Time", src: "Source", dst: "Destination", proto: "Protocol", len: "Length", info: "Info" };
 
 const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)), mix = (a: string, b: string, k: number) => { const x = rgb(a), y = rgb(b); return `rgb(${x.map((v, i) => Math.round(v * (1 - k) + y[i] * k)).join(",")})`; };

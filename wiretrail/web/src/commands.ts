@@ -51,7 +51,10 @@ const KEYS = new Map<string, string>(), LABELS = new Map<string, string>();
 { const walk = (e: Entry) => { if (e === "-") return; if (Array.isArray(e)) { LABELS.set(e[0], e[1]); if (e[2]) KEYS.set(e[2].toLowerCase(), e[0]); } else if (typeof e.items !== "function") e.items.forEach(walk); }; for (const m of menus(() => [])) if (typeof m.items !== "function") m.items.forEach(walk); }
 for (const [k, v] of [["ctrl+alt+shift+t", "follow.TCP"], ["ctrl+alt+shift+u", "follow.UDP"], ["ctrl+alt+shift+s", "follow.TLS"], ["ctrl+alt+shift+h", "follow.HTTP"], ["ctrl+shift+y", "transform.trace"], ["f7", "go.prev"], ["f8", "go.next"], ["ctrl++", "view.zoomin"], ["ctrl+shift++", "view.zoomin"], ["ctrl+/", "filter.focus"], ["/", "filter.focus"], ["?", "help.keys"], ["ctrl+k", "palette"], ["ctrl+shift+p", "palette"]]) KEYS.set(k, v);
 export const shortcuts = () => [...KEYS].map(([k, id]) => [k, LABELS.get(id) ?? ({ "filter.focus": "Type a display filter", palette: "Find any command", "go.next": "Next Packet", "go.prev": "Previous Packet" } as Record<string, string>)[id] ?? id] as const);
-export const allCommands = () => { const out: { id: string; label: string; path: string; keys?: string }[] = []; const walk = (e: Entry, p: string) => { if (e === "-") return; if (Array.isArray(e)) out.push({ id: e[0], label: e[1], path: p, keys: e[2] }); else items(e.items).forEach((x) => walk(x, `${p} \u203A ${e.label}`)); }; for (const m of menus(() => [])) items(m.items).forEach((e) => walk(e, m.label)); return out; };
+let shownMenus: Menu[] | null = null;
+/** The menus as they are on screen, with the open cases and samples in them. */
+export const showMenus = (m: Menu[]) => { shownMenus = m; return m; };
+export const allCommands = () => { const out: { id: string; label: string; path: string; keys?: string }[] = []; const walk = (e: Entry, p: string) => { if (e === "-") return; if (Array.isArray(e)) out.push({ id: e[0], label: e[1], path: p, keys: e[2] }); else items(e.items).forEach((x) => walk(x, `${p} \u203A ${e.label}`)); }; for (const m of shownMenus ?? menus(() => [])) items(m.items).forEach((e) => walk(e, m.label)); return out; };
 
 /** Which command a key press stands for. Typing in a field keeps its own keys, except those with Ctrl that are not for editing. */
 export function commandFor(e: KeyboardEvent): string | undefined {

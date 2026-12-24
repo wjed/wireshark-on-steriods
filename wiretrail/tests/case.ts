@@ -13,6 +13,7 @@ import { checkAgain, plainFilters } from "../server/src/report.ts";
 import { followStream, packetDetail, refsFor, writeMixed } from "../server/src/slices.ts";
 import { entities, entityPage, exportRows, graph, overview, packetList } from "../server/src/views.ts";
 import { check } from "./check.ts";
+import { leadTests } from "./leads.ts";
 import { nativeTests } from "./native.ts";
 import { transformTests } from "./transform.ts";
 
@@ -113,6 +114,7 @@ export async function caseTests(id: string, truthFile: string, full: boolean) {
 
   await nativeTests(c, full ? ["C"] : ["C", "D"]);
   await transformTests(c);
+  await leadTests(c, truth);
 
   // The authority lock ---------------------------------------------------------------------------
   const B = c.item("B"), D = c.item("D"), partBytes = (i: typeof B) => i.split!.parts.map((p) => fs.readFileSync(path.join(c.partDir(i), p.file)));

@@ -33,6 +33,19 @@ Rules for this round:
 - **Offline.** Destinations are files on this PC. Nothing is sent anywhere.
 - **Without Zeek,** the Zeek screen is not shown, the pipeline works on packets and conversations, and the README says how to add Zeek.
 
+## Round three: a program, and what an analyst needs
+
+| What | Done when | State |
+|---|---|---|
+| Name and colors in one file, `brand/brand.json` | Changing the name there and building is enough | done |
+| `Wiretrail.exe` with a window of its own, packaged with runtime and Zeek | A copy in an empty folder opens a sample and runs Zeek | done |
+| First look, records others may hold, indicators with CSV and STIX, list check, find anywhere, local time, ATT&CK numbers | Every line opens packets, counts equal the packets behind them | done |
+| 3D: through time, and landscape | The beams add up to all conversations, each opens its own | done |
+| Samples, and huge captures on demand | 6 million packets work | done |
+| Any capture through every screen | `tests any` finds nothing new | done for about 340 files. It found eleven flaws |
+
+Known and not ours: sharkd 4.6.0 crashes when it follows some SIP streams with audio, and takes too long or too much memory on single packets of a few rare protocols. The app says so and goes on.
+
 ## Round one
 
 | Slice | State |

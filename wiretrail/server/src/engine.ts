@@ -133,6 +133,18 @@ export async function inParallel<T, R>(jobs: T[], width: number, run: (job: T, l
   return out;
 }
 
+/** The payload of each UDP packet that matches, as [packet, hex]. */
+export function udpPayloads(file: string, filter: string): Promise<[number, string][]> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(tool("tshark"), [...DECODE_OPTIONS, "-r", file, "-Y", filter, "-T", "fields", "-E", "occurrence=l", "-e", "frame.number", "-e", "udp.payload"], { env: engineEnv(), stdio: ["ignore", "pipe", "ignore"], windowsHide: true }), out: Buffer[] = [];
+    memory.add(child, () => {});
+    const timer = setTimeout(() => child.kill(), 60_000);
+    child.stdout!.on("data", (b: Buffer) => out.push(b));
+    child.on("error", reject);
+    child.on("close", () => { clearTimeout(timer); resolve(Buffer.concat(out).toString("latin1").split(/\r?\n/).flatMap((l): [number, string][] => { const [n, hex] = l.split("\t"); return hex ? [[Number(n), hex.replace(/:/g, "")]] : []; })); });
+  });
+}
+
 /** Packets of one part that match a display filter, as positions inside the part. */
 export async function filterPart(part: string, filter: string): Promise<{ rows: number[]; error: string }> {
   return new Promise((resolve) => {

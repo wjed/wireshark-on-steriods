@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { DuckDBInstance, type DuckDBConnection } from "@duckdb/node-api";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { CORES } from "./config.ts";
 import { FIELDS, SEP } from "./fields.ts";
@@ -31,7 +32,7 @@ export class Facts {
 
   static async open(file: string) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const instance = await DuckDBInstance.create(file, { threads: String(CORES), memory_limit: "8GB", enable_external_access: "true" });
+    const instance = await DuckDBInstance.create(file, { threads: String(CORES), memory_limit: `${Math.max(2, Math.min(8, Math.floor((os.totalmem() / 1e9) * 0.4)))}GB`, enable_external_access: "true" });
     const facts = new Facts(instance, [await instance.connect()], file);
     await facts.run(`SET preserve_insertion_order=false`);
     await facts.schema();

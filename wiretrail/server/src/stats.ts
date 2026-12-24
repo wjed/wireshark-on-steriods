@@ -63,7 +63,7 @@ const TABLES: Record<string, (x: In) => Promise<any>> = {
     const out: any[] = [];
     const walk = (p: P, depth: number, up: string) => {
       const id = `${up}/${p.name}`, plain = /^[a-z][\w.-]*$/i.test(p.name) && p.name !== "frame";
-      out.push({ id, depth, name: p.name, pct: (p.n / (span.n || 1)) * 100, n: p.n, bytesPct: (p.bytes / (span.bytes || 1)) * 100, bytes: p.bytes, rate: span.s ? (p.bytes * 8) / span.s : 0, end: p.end, endBytes: p.endBytes, filter: conj(filter, plain ? p.name : "") });
+      out.push({ id, depth, name: p.name, pct: (p.n / (span.n || 1)) * 100, n: p.n, bytesPct: (p.bytes / (span.bytes || 1)) * 100, bytes: p.bytes, rate: span.s ? (p.bytes * 8) / span.s : 0, end: p.end, endBytes: p.endBytes, filter: conj(filter, !plain ? "" : COMMON.has(p.name) ? p.name : `wr.layer == ${t(p.name)}`) });
       for (const k of [...p.kids.values()].sort((a, b) => b.n - a.n)) walk(k, depth + 1, id);
     };
     if (span.n) walk(root, 0, "");
@@ -178,11 +178,13 @@ function tree(title: string, filter: string, total: number, all: string, groups:
   return { title, tree: true, columns: [{ key: "name", label: "Topic / Item" }, { key: "n", label: "Count", kind: "num" }, { key: "pct", label: "Percent", kind: "pct" }], rows: total ? [row("all", 0, `Total ${title} packets`, total, all), ...groups.filter((g) => g[1].length).flatMap(([g, list]) => [row(g, 1, g, list.reduce((x, r) => x + r[1], 0), list.length <= 60 ? list.map((r) => `(${r[2]})`).join(" || ") : all), ...list.map((r) => row(`${g}/${r[0]}`, 2, r[0], r[1], r[2]))])] : [] };
 }
 
+/** Protocols whose name alone finds the packets that are counted. Others are only names in the decoder's list of layers. */
+const COMMON = new Set(["eth", "ip", "ipv6", "tcp", "udp", "icmp", "icmpv6", "arp", "dns", "http", "tls", "smtp", "sip", "ftp", "ntp", "dhcp", "rtp", "rtcp", "mdns", "llmnr", "nbns", "ssh"]);
 const pick = (k: string) => (k && k in KINDS ? k : "ip");
 const KINDS: Record<string, { label: string; a: string; b: string; pa: string; pb: string; stream: string; has: string; pair: (a: string, b: string) => string; one: (a: string) => string }> = {
   eth: { label: "Ethernet", a: "eth_src", b: "eth_dst", pa: "NULL::INTEGER", pb: "NULL::INTEGER", stream: "NULL::INTEGER", has: "eth_src IS NOT NULL", pair: (a, b) => `eth.addr == ${a} && eth.addr == ${b}`, one: (a) => `eth.addr == ${a}` },
   ip: { label: "IPv4", a: "ip_src", b: "ip_dst", pa: "NULL::INTEGER", pb: "NULL::INTEGER", stream: "NULL::INTEGER", has: "ip_src IS NOT NULL", pair: (a, b) => `ip.addr == ${a} && ip.addr == ${b}`, one: (a) => addr(a) },
-  ipv6: { label: "IPv6", a: "ipv6_src", b: "ipv6_dst", pa: "NULL::INTEGER", pb: "NULL::INTEGER", stream: "NULL::INTEGER", has: "ipv6_src IS NOT NULL", pair: (a, b) => `wr.addr == ${t(a)} && wr.addr == ${t(b)}`, one: (a) => `wr.addr == ${t(a)}` },
+  ipv6: { label: "IPv6", a: "ipv6_src", b: "ipv6_dst", pa: "NULL::INTEGER", pb: "NULL::INTEGER", stream: "NULL::INTEGER", has: "ipv6_src IS NOT NULL", pair: (a, b) => `ipv6.addr == ${a} && ipv6.addr == ${b}`, one: (a) => `ipv6.addr == ${a}` },
   tcp: { label: "TCP", a: "src", b: "dst", pa: "tcp_srcport", pb: "tcp_dstport", stream: "tcp_stream", has: "tcp_stream IS NOT NULL", pair: () => "", one: () => "" },
   udp: { label: "UDP", a: "src", b: "dst", pa: "udp_srcport", pb: "udp_dstport", stream: "udp_stream", has: "udp_stream IS NOT NULL", pair: () => "", one: () => "" },
 };

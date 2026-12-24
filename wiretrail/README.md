@@ -6,11 +6,19 @@ Wireshark, and what comes after it. The window works like Wireshark, with its me
 
 ## Start
 
-Double-click `Wiretrail.cmd`. The first start builds the app, generates the demonstration evidence and works through it. That takes a few minutes and needs a network once, for the npm packages. After that it works with the cable pulled.
+**The program:** download the zip file from the [releases](https://github.com/wjed/wireshark-on-steriods/releases), unpack it, double-click `Wiretrail.exe`. It needs Windows 10 or 11 and [Wireshark](https://www.wireshark.org) 4.6 or later. Everything else is inside, Zeek too. Windows may warn that it does not know the program, because it is not signed.
 
-You need Windows 10 or 11, Wireshark 4.6 or later, Node.js 22 or later, Python 3 with numpy, Git for Windows (its `openssl` is used once) and Microsoft Edge (for the PDF).
+**From the source:** double-click `Wiretrail.cmd`. The first start builds the app, generates the demonstration evidence and works through it. That takes a few minutes and needs a network once, for the npm packages. After that it works with the cable pulled.
+
+For the source you need Windows 10 or 11, Wireshark 4.6 or later, Node.js 22 or later, Python 3 with numpy, Git for Windows (its `openssl` is used once) and Microsoft Edge (for the PDF).
 
 The demonstration script is in [docs/DEMO.md](docs/DEMO.md).
+
+## Something to look at
+
+**File, Open Sample** has nine small captures, from an ordinary office morning to data hidden in name lookups. They are in [samples](samples). **File, Make a Huge Test Capture** makes one of up to 50 million packets out of them. All of it is generated, no real network is in it.
+
+On the PC it was written on, a capture of 6 million packets (3.3 GB) could be searched after 3 minutes on six cores. After that, common filters took less than 0.1 seconds, statistics less than a second, and Zeek 3.6 minutes.
 
 ## What it does
 
@@ -20,6 +28,10 @@ The demonstration script is in [docs/DEMO.md](docs/DEMO.md).
 | **Intake** | Hashes each file before anything else, stores a checked read-only copy, keeps a custody log in which every entry contains the hash of the one before. Catches duplicates, cut-off files and wrong clocks |
 | **Authority lock** | Packets outside the authorized dates are sealed. If only addressing may be read, content is removed before decoding. If an order covers certain devices, everyone else's content stays hidden. The rules are in [policy/authority-rules.json](policy/authority-rules.json). They are demonstration rules, not legal advice |
 | **What happened** | The few events that matter, in time order, each with its proof |
+| **First look** | The questions everyone asks first: what is it, is it complete, how much can be read, whose devices, where did the data go, what is unusual, what can it not tell, and which records others may hold, with exact times |
+| **Indicators** | Every address, name, file hash, account and fingerprint in the case, to export as CSV or STIX 2.1. Paste a list of your own and see what of it is in the case |
+| **3D** | Devices in the middle, servers around them, time going up. What repeats becomes a ladder. Or as a landscape: one row for each device, as high as what it sent |
+| **Find anywhere** | Ctrl+Shift+F: one word, looked for in devices, names, files, accounts, alerts, Zeek lines and packets |
 | **Overview** | Charts that build themselves. Every bar is a filter |
 | **Packets** | Wireshark's window over the whole case: packet list, details and bytes, display filters with completion, right-click menus, follow stream, coloring rules, any field as a column, Statistics, I/O graphs, stream graphs, expert information. Drop any capture on it to open it |
 | **Zeek logs** | The real Zeek reads the released packets. Every line of every log opens the packets it came from, and shows which packet field each value stands for |
@@ -46,7 +58,7 @@ packets, conversations or Zeek lines -> pipeline -> files, each record tied to w
 
 The splitter is the only code that reads an evidence file after it has been stored, apart from hashing. Everything else works on the parts it writes. That is why nothing sealed or removed can be reached from a screen, the service or an export.
 
-Wiretrail adds a few filter fields of its own: `wr.item` (evidence item), `wr.conv` (conversation), `wr.addr`, `wr.src`, `wr.dst` (shown address), `wr.proto` (protocol column) `wr.app` (protocol of the whole conversation), `wr.line` (the packets behind one line of Zeek), `wr.expert` (one expert message) and `wr.out` (the packets behind one record of a pipeline run). `frame.number`, `tcp.stream` and `udp.stream` are the numbers Wireshark gives for the original file.
+Wiretrail adds a few filter fields of its own: `wr.item` (evidence item), `wr.conv` (conversation), `wr.addr`, `wr.src`, `wr.dst` (shown address), `wr.proto` (protocol column) `wr.app` (protocol of the whole conversation), `wr.layer` (a protocol in the list of layers), `wr.line` (the packets behind one line of Zeek), `wr.expert` (one expert message) and `wr.out` (the packets behind one record of a pipeline run). `frame.number`, `tcp.stream` and `udp.stream` are the numbers Wireshark gives for the original file.
 
 Evidence and results are in `wiretrail-data`, next to the repository folder. Everything under a case's `derived` folder can be deleted and rebuilt.
 
@@ -59,10 +71,16 @@ node dist/tests.mjs case     a small case end to end: filters by both routes, se
 node dist/tests.mjs full     both finished demonstration cases against their truth files, and the speed limits
 node dist/tests.mjs native <case>      coloring, hierarchy, conversations, endpoints and expert notes against tshark
 node dist/tests.mjs transform <case>   Zeek against Wireshark, the lock, and every pipeline
+node dist/tests.mjs any 40/0     every 40th of Wireshark's sample captures through every screen
+node dist/tests.mjs volume <file>    one huge capture, with times
 node dist/tests.mjs split    split against unsplit on Wireshark's own samples
 ```
 
 What splitting changes is in [docs/SPLIT.md](docs/SPLIT.md). Changes to Wireshark's own files are in [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md).
+
+## The program
+
+`node tools/desktop.mjs` builds `Wiretrail.exe` from [desktop/main.cpp](desktop/main.cpp): a small Windows program that starts the local service, shows its page in a window (Microsoft Edge WebView2) and ends the service with the window. `node tools/package.mjs` puts it into a folder and a zip file with everything it needs. A file `settings.ini` next to the program can set `WIRETRAIL_DATA`, `WIRETRAIL_ENGINE`, `WIRETRAIL_ZEEK` and `WIRETRAIL_CORES`.
 
 ## Zeek
 
@@ -106,4 +124,4 @@ This is a demonstration. Before anyone uses something like it on real evidence, 
 
 ## License
 
-GPL-2.0-or-later, like Wireshark. See `COPYING` in the main folder. The page also contains Apache ECharts (Apache 2.0), which can be combined with this code under version 3 of the GPL. React, DuckDB and Graphology are MIT. The fonts Rajdhani, Inter and IBM Plex Mono are under the SIL Open Font License. "Wireshark" is a registered trademark of the Wireshark Foundation.
+GPL-2.0-or-later, like Wireshark. See `COPYING` in the main folder. The page also contains Apache ECharts (Apache 2.0), which can be combined with this code under version 3 of the GPL. React, DuckDB Graphology, three.js and Node.js are MIT. The window uses Microsoft's WebView2 loader (BSD). The fonts Rajdhani, Inter and IBM Plex Mono are under the SIL Open Font License. "Wireshark" is a registered trademark of the Wireshark Foundation.

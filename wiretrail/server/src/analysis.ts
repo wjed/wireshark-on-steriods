@@ -80,11 +80,12 @@ async function tables(c: Case) {
 
 /** How a host is called in sentences: its own name if it told one, otherwise its address. */
 export async function hostNames(c: Case): Promise<(item: number, ip: string) => string> {
-  // A capture of a single connection is about one device. Without a name of its own, call it by the item's title.
+  // A capture of a single connection is about one device. Without a name of its own, call it by the item's title,
+  // unless the title is only the name of a file that somebody opened.
   const single = await c.facts.rows<{ item: number; ip: string }>(`SELECT item, any_value(ip) ip FROM hosts WHERE local GROUP BY 1 HAVING count(*)=1 AND max(name)=''`);
   const rows = await c.facts.rows<{ item: number; ip: string; name: string }>(`SELECT item, ip, name FROM hosts WHERE name<>''`);
   const map = new Map(rows.map((r) => [`${r.item}/${r.ip}`, r.name]));
-  for (const s of single) map.set(`${s.item}/${s.ip}`, c.items[s.item - 1].title);
+  for (const s of single) if (c.items[s.item - 1].authority.type !== "sample") map.set(`${s.item}/${s.ip}`, c.items[s.item - 1].title);
   return (item, ip) => map.get(`${item}/${ip}`) || ip;
 }
 
@@ -187,6 +188,7 @@ export function unpackForm(data: Buffer): { name: string; data: Buffer; inside: 
 }
 
 async function findCalls(c: Case, notes: string[]): Promise<CallFact[]> {
+  fs.mkdirSync(path.join(c.dir, "derived", "objects"), { recursive: true });
   const rows = await c.facts.rows(`SELECT item, sip_call_id id, min(num) num, min(ts)::VARCHAR ts, arg_min(sip_from_user, num) f, arg_min(sip_to_user, num) t, arg_min(src, num) caller,
       min(ts) FILTER (sip_status_code=200 AND contains(frame_protocols, ':sdp'))::VARCHAR up, max(ts) FILTER (sip_method='BYE')::VARCHAR bye, max(ts)::VARCHAR last, mode(part)::INTEGER part
     FROM packets WHERE sip_call_id IS NOT NULL GROUP BY 1,2 HAVING count(*) FILTER (sip_method='INVITE') > 0 ORDER BY min(ts)`);

@@ -191,6 +191,10 @@ function compare(field: string, op: string, v: Value, names: Names): string {
     const r = `SELECT src FROM flow_ref WHERE run=${quote(m[1])} AND n=${m[2]}`, k = `(SELECT any_value(kind) FROM flow_out WHERE run=${quote(m[1])})`;
     return `CASE WHEN ${k} = 'packets' THEN id IN (${r}) WHEN ${k} = 'conversations' THEN conv IN (${r}) ELSE ${zeekLines(r)} END`;
   }
+  if (field === "wr.layer") {               // a name in the decoder's list of layers of a packet
+    if (op !== "==") throw new FilterError("wr.layer can only be compared with ==.");
+    return `COALESCE(contains(':' || frame_protocols || ':', ${quote(`:${v.text}:`)}), false)`;
+  }
   if (field === "wr.line") {                // the packets of the connection behind one line of Zeek
     if (op !== "==") throw new FilterError("wr.line can only be compared with == or in { }.");
     return zeekLines(String(whole(v)));

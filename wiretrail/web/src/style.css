@@ -15,7 +15,7 @@ p { margin:0; }
 .grow { flex:1; }
 .roles { display:flex; border:1px solid var(--line2); } .roles button { background:transparent; border:0; border-right:1px solid var(--line2); padding:6px 12px; color:var(--dim); cursor:pointer; font:600 14px var(--head); letter-spacing:.03em; } .roles button:last-child { border:0; }
 .roles button[aria-pressed=true] { background:#fff; color:#000; }
-nav { background:#00264d; border-bottom:1px solid var(--line2); display:flex; align-items:stretch; padding-left:6px; min-width:0; overflow:hidden; } nav>span>i { width:1px; background:var(--line2); margin:6px 8px; }
+nav { background:#00264d; border-bottom:1px solid var(--line2); display:flex; align-items:stretch; padding-left:6px; min-width:0; overflow-x:auto; overflow-y:hidden; scrollbar-width:none; } nav>span>i { width:1px; background:var(--line2); margin:6px 8px; }
 nav a { display:flex; gap:7px; align-items:center; color:var(--dim); padding:0 13px; font:600 15.5px var(--head); letter-spacing:.03em; border-bottom:3px solid transparent; border-top:3px solid transparent; white-space:nowrap; } nav a:hover { background:var(--raised); text-decoration:none; color:#fff; } nav .tag { font-size:12px; padding:0 5px; }
 nav a[aria-current=page] { color:#fff; border-bottom-color:var(--yellow); background:var(--raised); }
 kbd { font:500 11px var(--mono); border:1px solid var(--line2); padding:0 5px; background:#000; color:var(--dim); }

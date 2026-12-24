@@ -1,6 +1,6 @@
 # The demonstration
 
-Before: double-click `Wiretrail.cmd`. It opens in a window of its own on the finished case, on the packet list. Type a name at the top right if you want it in the custody log. Close games and other programs that use the graphics card.
+Before: start Wiretrail. It opens on the finished case, on the packet list. Type a name at the top right if you want it in the custody log. Close games and other programs that use the graphics card.
 
 Everything on screen is computed from the capture files. If someone asks "where does that come from?", click it.
 
@@ -11,7 +11,7 @@ Everything on screen is computed from the capture files. If someone asks "where 
 3. Click a packet. Open **Transport Layer Security** in the details. Click a field, and its bytes light up. Right-click it, **Apply as Column**.
 4. Right-click a packet, **Follow**, **TCP Stream**. Close it with Esc.
 5. **Statistics**, **Conversations**, tab **TCP**. Sort by Bytes. Double-click a row: those are its packets. Also worth a look: **I/O Graphs**, **Expert Information**.
-6. Drop any capture file on the window. It opens on its own. **File**, **Open Recent** leads back.
+6. Drop any capture file on the window, or take one from **File**, **Open Sample**. **File**, **Open Recent** leads back.
 
 ## 2. Into Zeek (45 seconds)
 
@@ -27,11 +27,23 @@ Everything on screen is computed from the capture files. If someone asks "where 
 4. **Run on all records**. Below: every record that came out. Click one, and its packets open.
 5. **Open or new**, **Name lookups that look made up**. Run it. What is left is the hidden channel of this story.
 
-## 4. One conversation, all the way (20 seconds)
+## 4. What to know first (45 seconds)
+
+1. **First look**. Read the questions aloud. "Is it complete" comes before "what happened".
+2. On the right: which records others may hold, with the exact time and port that a provider needs.
+3. **Indicators**, **Check a list**. Paste `203.0.113[.]80` and any other address. "Two million packets, in a tenth of a second."
+
+## 5. In three dimensions (45 seconds)
+
+1. **3D**. "Devices in the middle, the internet around them, time goes up." The yellow ladder is a computer that reports every five minutes, day and night. The thick beam is the theft.
+2. Click the beam, **Show packets**.
+3. **Landscape**: five working days, a weekend, and one row that never sleeps.
+
+## 6. One conversation, all the way (20 seconds)
 
 In the packet list, right-click a web request, **Trace This Conversation**. Bytes, packets, Zeek's lines and the final record, side by side.
 
-## 5. What happened (60 seconds)
+## 7. What happened (60 seconds)
 
 1. **What happened**: the events in plain words, each with its proof.
 2. Wednesday, March 4, 02:14: 48 MB to a server it had never used. In the company's capture it is encrypted. The relay's capture recorded the same connection at the other end, and there it can be read: it is the design file.
@@ -39,13 +51,13 @@ In the packet list, right-click a web request, **Trace This Conversation**. Byte
 4. **Probably ordinary**: the updater on 40 machines, the nightly backup, the scheduled scanner. "It saw these too. It says why they are probably ordinary, and that nobody has confirmed it yet."
 5. **Link graph**, then **Space**: nine days in thirty seconds. On March 5 a yellow dashed line appears: the same laptop in a second capture, with a different hardware address.
 
-## 6. Evidence and authority (60 seconds)
+## 8. Evidence and authority (60 seconds)
 
 1. **File**, **New Case**, **Start from empty** next to Operation Silent Harbor. **Show delivery folder**, drag the five files into the page.
 2. Item **D**: blue is what the order allows, the striped part ran 26 hours past it. "Those packets are counted and nothing else. No screen, no Zeek, no pipeline can reach them."
 3. Item **E**: the same file sent twice, caught by its hash. **C**: cut off in the middle. **B**: its clock was 7 minutes 12 seconds slow.
 
-## 7. The report (60 seconds)
+## 9. The report (60 seconds)
 
 1. Back in the finished case, pin three events: the upload, the second capture, the web mail. For the second capture, first open **Show evidence for and against** and record the decision.
 2. Switch the role to **Review**, open **Case file**, and press **A** three times.

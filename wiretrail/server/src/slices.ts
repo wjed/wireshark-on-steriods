@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Case, Item } from "./case.ts";
-import { sharkd } from "./engine.ts";
+import { sharkd, SharkdError, udpPayloads } from "./engine.ts";
 import { PcapngWriter } from "./pcap.ts";
 
 export interface PacketRef { item: number; num: number; part: number; off: number; ts: string; caplen: number }
@@ -167,7 +167,9 @@ export async function packetDetail(c: Case, letter: string, num: number, whole =
   const slice = await sliceAround(c, p, whole);
   const frame = slice.nums.indexOf(num) + 1;
   const cutDone = performance.now();
-  const d = await sharkd.use(slice.file, (s) => s.call("frame", { frame, proto: true, bytes: true, columns: true, color: true }));
+  const ask = () => sharkd.use(slice.file, (s) => s.call("frame", { frame, proto: true, bytes: true, columns: true, color: true }));
+  // An engine that crashed over an earlier request is replaced. The packet itself deserves a second try, unless it was the reason.
+  const d = await ask().catch((e) => { if (e instanceof SharkdError && /stopped on this data/.test(e.message)) return ask(); throw e; });
   relabel(d.tree, frame, num, letter);
   renumber(d.tree, slice.nums);
   restate(d.tree, p, slice);
@@ -224,11 +226,15 @@ export async function followStream(c: Case, letter: string, num: number, kind: s
   if (p.flag) throw Object.assign(new Error(withheld(c, p)), { status: 403 });
   const slice = await sliceAround(c, p, true);
   const frame = slice.nums.indexOf(num) + 1;
-  return sharkd.use(slice.file, async (s) => {
+  const read = () => sharkd.use(slice.file, async (s) => {
     const d = await s.call("frame", { frame });
     const f = (d.fol ?? []).find((x: string[]) => x[0] === kind);
     if (!f) throw Object.assign(new Error(`This packet is not part of a ${kind} stream.`), { status: 400 });
-    const r = await s.call("follow", { follow: kind, filter: f[1] }, 60_000);
+    return s.call("follow", { follow: kind, filter: f[1] }, 60_000);
+  });
+  // sharkd 4.6.0 crashes on some phone calls. For streams over UDP a message is one packet, so its bytes can be read directly.
+  const r = await read().catch(async (e) => { if (!(e instanceof SharkdError) || !["UDP", "SIP"].includes(kind) || p.udp_stream === null) throw e; const own = new Set(await c.facts.numbers(`SELECT num FROM packets WHERE item=${p.item} AND conv=${p.conv}`)); return { payloads: (await udpPayloads(slice.file, "udp")).filter(([n]) => own.has(slice.nums[n - 1])).map(([n, hex]) => ({ n, d: Buffer.from(hex, "hex").toString("base64") })) }; });
+  {
     // The client is whoever opened the conversation, and a chunk belongs to whoever sent its packet. sharkd's own
     // labels cannot be used for this: it counts the bytes under the other side's name.
     const v = await c.facts.one<{ a: string; b: string; aport: number; bport: number }>(`SELECT a, b, aport, bport FROM convs WHERE conv=${p.conv}`);
@@ -244,7 +250,7 @@ export async function followStream(c: Case, letter: string, num: number, kind: s
       chunks.push({ num: n, server, data: x.d });
     }
     return { kind, client, server: `${v.b}:${v.bport}`, clientBytes: bytes[0], serverBytes: bytes[1], chunks, cut: used > limit, shown: used, whole: slice.whole, item: letter };
-  });
+  }
 }
 
 export async function refsFor(c: Case, where: string, limit: number): Promise<PacketRef[]> {
