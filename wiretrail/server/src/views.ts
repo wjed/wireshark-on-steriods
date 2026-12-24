@@ -92,6 +92,8 @@ export async function findPacket(c: Case, filter: string, how: string, value: st
 export const conj = (...parts: string[]) => parts.filter((p) => p.trim()).map((p) => (/\|\|/.test(p) ? `(${p})` : p)).join(" && ");
 const ipField = (ip: string) => (/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(ip) ? "eth" : ip.includes(":") ? "ipv6" : "ip");
 export const addr = (ip: string) => `${ipField(ip)}.addr == ${ip}`;
+/** Everything that speaks of a name: lookups, web requests, with or without a port behind the name, and TLS. */
+export const nameFilter = (n: string) => `dns.qry.name == ${text(n)} || http.host == ${text(n)} || http.host contains ${text(`${n}:`)} || tls.handshake.extensions_server_name == ${text(n)}`;
 const epoch = (ns: bigint) => `${ns / 1_000_000_000n}.${String(ns % 1_000_000_000n).padStart(9, "0")}`;
 const text = (v: string) => `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 
@@ -176,7 +178,7 @@ export async function entityPage(c: Case, kind: string, id: string, letter: stri
     const ja = await f.rows(`SELECT item, tls_handshake_ja4 j, count(*)::INTEGER n FROM packets WHERE src=${quote(id)} AND item IN (${rows.map((r) => r.item).join()}) AND tls_handshake_ja4 IS NOT NULL GROUP BY 1,2 ORDER BY 3 DESC LIMIT 5`);
     for (const x of ja) facts.push({ label: "TLS fingerprint", value: x.j, filter: `wr.item == "${c.letterOf(x.item)}" && wr.src == ${text(id)} && tls.handshake.ja4 == ${text(x.j)}` });
   } else if (kind === "name") {
-    filter = `dns.qry.name == ${text(id)} || http.host == ${text(id)} || tls.handshake.extensions_server_name == ${text(id)}`;
+    filter = nameFilter(id);
     const rows = await f.rows(`SELECT item, ip, how, num, n FROM ipnames WHERE name=${quote(id)} LIMIT 20`);
     for (const x of rows) facts.push({ label: `${x.how}, item ${c.letterOf(x.item)}`, value: x.ip, filter: `wr.item == "${c.letterOf(x.item)}" && frame.number == ${x.num}` });
     ips.push(...dedupe(rows.map((r) => ({ item: r.item, ip: r.ip })), (r) => `${r.item}${r.ip}`));

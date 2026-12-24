@@ -6,9 +6,10 @@ import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { prove } from "./analysis.ts";
+import { detectFormat } from "./pcap.ts";
 import { Case, CaseError, ROLES, STAGES, type CaseInfo, type Role } from "./case.ts";
 import { brand, CORES, DATA, ENGINE, PORT, ROOT, rules, tool } from "./config.ts";
-import { DETECTORS } from "./detect.ts";
+import { DETECTORS, TECHNIQUES } from "./detect.ts";
 import { checkFilter, completeField, engineVersion, sharkd, SharkdError, stopEngines } from "./engine.ts";
 import { FilterError } from "./filter.ts";
 import { buildReport, checkAgain, type Pin, type Report } from "./report.ts";
@@ -16,6 +17,8 @@ import { followStream, packetDetail, refsFor, writeMixed } from "./slices.ts";
 import { coloringRules, statistics } from "./stats.ts";
 import { entities, entityPage, exportRows, findPacket, graph, minimap, overview, packetList, positionOf } from "./views.ts";
 import * as ai from "./ai.ts";
+import { FOLDER as SAMPLES, makeHuge, samples } from "./samples.ts";
+import { exportIndicators, findAnywhere, firstLook, indicatorKinds, indicators, beam, space, sweep } from "./leads.ts";
 import { catalog, preview, runFile, runFlow, runRecords, sources } from "./flows.ts";
 import { startZeek, trace, zeekLine, zeekLines, zeekStatus, zeekVersion } from "./zeek.ts";
 
@@ -45,6 +48,14 @@ async function newCase(info: Omit<CaseInfo, "id" | "created">, base: string): Pr
   return c;
 }
 
+/** Opens a file that is already on this PC as a case of its own. */
+async function openQuick(title: string, files: string[], reference: string) {
+  const c = await newCase({ name: title, summary: "Opened directly", question: "", quick: true }, title);
+  for (const f of files) { const i = c.expect({ title: path.basename(f), file: path.basename(f), collectedBy: "not stated", where: "not stated", how: "Opened directly from disk", authority: { type: "sample", reference, start: "1970-01-01T00:00:00Z", end: "2200-01-01T00:00:00Z", content: true, devices: [] } }); void c.receiveFile(i, f, "intake"); }
+  return c.info;
+}
+let making: { done: number; total: number } | null = null;
+
 /** Folders with a case.json that a demonstration can start from. */
 function deliveries() {
   const dir = path.join(DATA, "demo");
@@ -63,9 +74,14 @@ const file = (x: Ctx, data: Buffer | string, type: string, name = "") => {
 };
 
 on("GET", "/boot", async () => ({
-  brand, rules, zeek: zeekVersion(), colors: coloringRules(), roles: ROLES, stages: STAGES, detectors: DETECTORS, cores: CORES, engine: { version: engineVersion(), wireshark: fs.existsSync(tool("Wireshark")) }, deliveries: deliveries().map(({ folder: _, ...d }) => d),
+  samples: samples(), brand, rules, zeek: zeekVersion(), colors: coloringRules(), roles: ROLES, stages: STAGES, detectors: DETECTORS, techniques: TECHNIQUES, cores: CORES, engine: { version: engineVersion(), wireshark: fs.existsSync(tool("Wireshark")) }, deliveries: deliveries().map(({ folder: _, ...d }) => d),
   version: JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version, measured: readJson(path.join(ROOT, "docs", "measured.json")), emblem: fs.readFileSync(path.join(ROOT, "brand", brand.emblem), "utf8"),
 }));
+/** Starts a program that stays when this one ends. The desktop program ends everything it started itself. */
+function startOutside(program: string, file: string) {
+  if (!process.env.WIRETRAIL_DESKTOP) { spawn(program, ["-r", file], { detached: true, stdio: "ignore" }).unref(); return; }
+  spawn("powershell", ["-NoProfile", "-NonInteractive", "-Command", "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$env:WT_LINE}"], { env: { ...process.env, WT_LINE: `"${program}" -r "${file}"` }, stdio: "ignore", windowsHide: true });
+}
 const readJson = (f: string) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
 on("GET", "/cases", async () => {
   const out = [];
@@ -118,6 +134,28 @@ on("GET", "/cases/:id/events", async (x) => {
 on("POST", "/cases/:id/expect", async (x) => { need(x.role, ["intake"], "register a delivery"); const b = await x.body(); const a = b.authority ?? {};
   return (await openCase(x.p[0])).expect({ title: str(b.title, 120) || "Untitled", file: str(b.file, 260), collectedBy: str(b.collectedBy, 120), where: str(b.where, 200), how: str(b.how, 300), sha256: /^[0-9a-f]{64}$/i.test(str(b.sha256)) ? str(b.sha256) : undefined, authority: { type: str(a.type), reference: str(a.reference, 120), start: str(a.start), end: str(a.end), content: a.content === true, devices: Array.isArray(a.devices) ? a.devices.map((d: unknown) => str(d, 60)).filter(Boolean).slice(0, 50) : [] } }); });
 on("PUT", "/cases/:id/items/:letter/file", async (x) => { need(x.role, ["intake"], "take in evidence"); const c = await openCase(x.p[0]), i = c.item(x.p[1]); return c.receive(i, x.req, Number(x.req.headers["content-length"] ?? 0), x.role); });
+on("POST", "/samples", async (x) => {
+  const names = ((await x.body()).files ?? []) as string[], known = samples(), list = known.filter((s) => names.includes(s.file));
+  if (!list.length) throw new CaseError("There is no such sample.", 404);
+  return openQuick(list.length === 1 ? list[0].title : `Samples: ${list.map((s) => s.file.slice(0, 2)).join(", ")}`, list.map((s) => path.join(SAMPLES, s.file)), "Generated sample that comes with the app");
+});
+on("GET", "/samples/huge", async () => ({ making }));
+on("POST", "/samples/huge", async (x) => {
+  const n = Math.round(Number((await x.body()).millions) * 1e6);
+  if (!(n >= 100_000 && n <= 50_000_000)) throw new CaseError("Between 0.1 and 50 million packets.");
+  if (making) throw new CaseError("A test capture is being made already.", 409);
+  making = { done: 0, total: n };
+  try { const f = await makeHuge(n, (done) => { making = { done, total: n }; }); return await openQuick(`Test capture, ${(n / 1e6).toLocaleString("en-US")} million packets`, [f], "Generated test traffic"); } finally { making = null; }
+});
+// The desktop window hands over a file by its place on this PC: one dropped on the program, or "Open with".
+on("GET", "/local-file", async (x) => { const f = localFile(q(x, "path")); return { name: path.basename(f), size: fs.statSync(f).size }; });
+on("POST", "/cases/:id/items/:letter/local-file", async (x) => { need(x.role, ["intake"], "take in evidence"); const c = await openCase(x.p[0]), i = c.item(x.p[1]), f = localFile(str((await x.body()).path)); return c.receiveFile(i, f, x.role); });
+function localFile(p: string) {
+  if (!process.env.WIRETRAIL_DESKTOP) throw new CaseError("Only the desktop program can open files by their place.", 403);
+  if (!path.isAbsolute(p) || !fs.existsSync(p) || !fs.statSync(p).isFile()) throw new CaseError("That file is not there.", 404);
+  if (detectFormat(p) === "other" && !/\.(p?cap\w*|snoop|trc\w*|enc|erf|etl|ntar|log|txt|json|bin|dump|5vw|vwr|cap)$/i.test(p)) throw new CaseError("This does not look like a capture.");
+  return p;
+}
 on("POST", "/cases/:id/take-in", async (x) => {
   need(x.role, ["intake"], "take in evidence");
   const c = await openCase(x.p[0]);
@@ -159,6 +197,13 @@ on("GET", "/complete", async (x) => { const s = q(x, "start").toLowerCase(); ret
 on("GET", "/cases/:id/packet/:item/:num", async (x) => packetDetail(await openCase(x.p[0]), x.p[1], Number(x.p[2]) | 0, q(x, "whole") === "1"));
 on("GET", "/cases/:id/follow/:item/:num/:kind", async (x) => { if (!/^[A-Z0-9]{2,12}$/i.test(x.p[3])) throw new CaseError("There is no such stream."); return followStream(await openCase(x.p[0]), x.p[1], Number(x.p[2]) | 0, x.p[3]); });
 on("GET", "/cases/:id/check", async (x) => { const c = await openCase(x.p[0]), f = q(x, "filter"); const { plan } = await import("./filter.ts"); const p = plan(f, c.names); const problem = p.engine ? await checkFilter(p.engine) : ""; return { ok: !problem, problem, by: p.engine ? (p.sql === "true" ? "engine" : "both") : "database" }; });
+on("GET", "/cases/:id/first-look", async (x) => firstLook(await openCase(x.p[0])));
+on("GET", "/cases/:id/indicators", async (x) => ({ kinds: indicatorKinds, rows: await indicators(await openCase(x.p[0])) }));
+on("POST", "/cases/:id/sweep", async (x) => sweep(await openCase(x.p[0]), str((await x.body()).text, 2_000_000)));
+on("GET", "/cases/:id/anywhere", async (x) => findAnywhere(await openCase(x.p[0]), q(x, "text").slice(0, 200)));
+on("GET", "/cases/:id/space/beam", async (x) => beam(await openCase(x.p[0]), q(x, "item"), q(x, "a").slice(0, 60), q(x, "b").slice(0, 60), int(x, "s", 0, 1000), Math.max(20, int(x, "slices", 160, 400)), /^[A-Z]\d*$/.test(q(x, "only")) ? q(x, "only") : ""));
+on("GET", "/cases/:id/space", async (x) => space(await openCase(x.p[0]), Math.max(20, int(x, "slices", 160, 400)), /^[A-Z]\d*$/.test(q(x, "item")) ? q(x, "item") : ""));
+on("GET", "/cases/:id/indicators/export", async (x) => { need(x.role, ["analysis", "review"], "export indicators"); const c = await openCase(x.p[0]), stix = q(x, "format") === "stix"; const text = await exportIndicators(c, q(x, "format"), q(x, "kinds").split(",").filter(Boolean)); c.custody.add(x.role, `Indicators exported as ${stix ? "STIX" : "CSV"}`, "", { sha256: crypto.createHash("sha256").update(text).digest("hex") }); file(x, text, stix ? "application/json" : "text/csv", `${c.info.id}-indicators.${stix ? "json" : "csv"}`); });
 on("GET", "/cases/:id/zeek", async (x) => zeekStatus(await openCase(x.p[0])));
 on("POST", "/cases/:id/zeek", async (x) => { need(x.role, ["analysis", "review"], "run Zeek"); void startZeek(await openCase(x.p[0]), x.role).catch(() => {}); return { ok: true }; });
 on("GET", "/cases/:id/zeek/lines", async (x) => zeekLines(await openCase(x.p[0]), q(x, "log"), q(x, "filter"), q(x, "search"), int(x, "offset", 0, 1e9), int(x, "limit", 100, 1000), int(x, "conv", 0, 2e9)));
@@ -203,7 +248,7 @@ on("POST", "/cases/:id/export", async (x) => {
   c.custody.add(x.role, b.open ? "Packets handed to Wireshark" : "Packets exported", "", { filter, packets: n.n, file: path.basename(out) });
   if (b.open) {
     if (!fs.existsSync(tool("Wireshark"))) throw new CaseError("Wireshark is not installed on this PC.");
-    spawn(tool("Wireshark"), ["-r", out], { detached: true, stdio: "ignore" }).unref();
+    startOutside(tool("Wireshark"), out);
     return { packets: n.n };
   }
   return file(x, fs.readFileSync(out), "application/octet-stream", path.basename(out));

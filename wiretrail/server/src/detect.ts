@@ -28,6 +28,10 @@ export const DETECTORS: Record<string, string> = {
   checkin: "Regular check-ins", upload: "Unusual upload", dns: "Data hidden in DNS", scan: "Port scan", password: "Password in the clear", program: "Program download",
   samefile: "Same file again", call: "Phone call", newserver: "Server never seen before", near: "Contact at the same moment", sameconn: "One connection, two captures", formfile: "File sent by web form",
 };
+/** How the MITRE ATT&CK catalog names such behavior, if it was an attack. A number to look up, not a verdict. */
+export const TECHNIQUES: Record<string, [string, string][]> = {
+  checkin: [["T1071", "Application Layer Protocol"]], upload: [["TA0010", "Exfiltration"]], dns: [["T1071.004", "Application Layer Protocol: DNS"], ["T1048", "Exfiltration Over Alternative Protocol"]], scan: [["T1046", "Network Service Discovery"]], program: [["T1105", "Ingress Tool Transfer"]], formfile: [["T1567", "Exfiltration Over Web Service"]],
+};
 const BASE: Record<Severity, number> = { serious: 100, notable: 50, low: 10 };
 export const mb = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)} MB` : n >= 1e3 ? `${(n / 1e3).toFixed(0)} KB` : `${n} bytes`);
 export const count = (n: number) => n.toLocaleString("en-US");

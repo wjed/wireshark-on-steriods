@@ -1,0 +1,50 @@
+{
+ "about": "Generated traffic. No real network, person or company is in these files.",
+ "samples": [
+  {
+   "file": "01-office-morning.pcapng",
+   "title": "Four hours in an office",
+   "look": "An ordinary network: 42 computers, web, mail, name lookups and an updater. Nothing bad is in it. Good for getting to know the app, and the base for the huge test capture."
+  },
+  {
+   "file": "02-check-ins.pcapng",
+   "title": "A computer that reports every five minutes",
+   "look": "Open the 3D tab: the ladder is the check-in. Then compare it with the updater, which does the same thing for an honest reason."
+  },
+  {
+   "file": "03-program-download.pcapng",
+   "title": "A program is downloaded",
+   "look": "File, Export Objects: the program and its hash. It is not a real program."
+  },
+  {
+   "file": "04-port-scan.pcapng",
+   "title": "One computer tries all doors",
+   "look": "Statistics, Conversations, then sort by packets. Or the Landscape in the 3D tab."
+  },
+  {
+   "file": "05-file-server-login.pcapng",
+   "title": "Login to a file server, password readable",
+   "look": "Follow the FTP stream. The copy of the file that comes after it stops after the first packets, to keep this sample small."
+  },
+  {
+   "file": "06-hidden-in-dns.pcapng",
+   "title": "Data hidden in name lookups",
+   "look": "Pipeline, \"Name lookups that look made up\". What is left at the end is the hidden channel."
+  },
+  {
+   "file": "07-phone-call.pcapng",
+   "title": "An internet phone call",
+   "look": "Telephony, VoIP Calls, Play. The voices are computer-made."
+  },
+  {
+   "file": "08-encrypted-upload.pcapng",
+   "title": "The start of a large encrypted upload",
+   "look": "Statistics, TCP Stream Graphs. What was sent cannot be read, but how much and when can. It stops after the first packets."
+  },
+  {
+   "file": "09-shared-wifi.pcapng",
+   "title": "A shared office Wi-Fi",
+   "look": "Open it together with 02: File, Open, choose both. A computer with another hardware address turns up. Who and what, Same device? shows why it is the same one."
+  }
+ ]
+}

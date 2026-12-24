@@ -61,8 +61,9 @@ async function tables(c: Case) {
   // Which names each address goes by, and where that was seen.
   await run(`CREATE OR REPLACE TABLE ipnames AS
     SELECT item, dns_a ip, dns_qry_name AS name, 'DNS answer' how, min(num) num, count(*)::INTEGER n FROM packets WHERE dns_a IS NOT NULL AND dns_flags_response=1 GROUP BY 1,2,3
-    UNION ALL SELECT item, dst, split_part(http_host, ':', 1), 'web request', min(num), count(*)::INTEGER FROM packets WHERE http_host IS NOT NULL GROUP BY 1,2,3
+    UNION ALL SELECT item, dst, CASE WHEN NOT starts_with(http_host, '[') THEN split_part(http_host, ':', 1) END, 'web request', min(num), count(*)::INTEGER FROM packets WHERE http_host IS NOT NULL GROUP BY 1,2,3
     UNION ALL SELECT item, dst, tls_handshake_extensions_server_name, 'TLS handshake', min(num), count(*)::INTEGER FROM packets WHERE tls_handshake_extensions_server_name IS NOT NULL GROUP BY 1,2,3`);
+  await run(`DELETE FROM ipnames WHERE name IS NULL OR name = ''`);
   // A hardware address that speaks for many network addresses is a router, not a device.
   await run(`CREATE OR REPLACE TABLE macs AS SELECT item, eth_src mac, count(DISTINCT src)::INTEGER addresses, count(DISTINCT src) > 4 AS router, min(ts) t0, max(ts) t1, count(*)::INTEGER packets FROM packets WHERE eth_src IS NOT NULL GROUP BY 1,2`);
   await run(`CREATE OR REPLACE TABLE leases AS SELECT item, COALESCE(split_part(dhcp_hw_mac_addr, '\x1f', 1), eth_src) mac, dhcp_option_hostname AS name, min(num) num, count(*)::INTEGER n FROM packets WHERE dhcp_option_hostname IS NOT NULL GROUP BY 1,2,3`);

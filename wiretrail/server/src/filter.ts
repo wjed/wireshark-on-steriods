@@ -183,7 +183,7 @@ function compare(field: string, op: string, v: Value, names: Names): string {
   }
   if (field === "wr.app") {                 // the protocol of the whole conversation, not of one packet
     if (op !== "==") throw new FilterError("wr.app can only be compared with ==.");
-    return `(conv IN (SELECT conv FROM convs WHERE app = ${quote(v.text)}))`;
+    return `(conv IN (SELECT conv FROM convs WHERE ${v.text === "not decoded" ? "app IS NULL" : `app = ${quote(v.text)}`}))`;
   }
   if (field === "wr.out") {                 // the packets behind one record that came out of a pipeline
     const m = /^(\d{8,20})\/(\d{1,9})$/.exec(v.text);
@@ -250,6 +250,13 @@ function one(field: string, op: string, v: Value): string {
   if (spec.type === "ip") {
     if (op !== "==" || v.quoted) throw new NotHere("address");
     if (/^\d+\.\d+\.\d+\.\d+$/.test(v.text)) return `(COALESCE(${c} = ${quote(v.text)}, false) OR ${also(`value = ${quote(v.text)}`)})`;
+    // An IPv6 address can be written in many ways. The engine prints one of them, and so does this.
+    if (/^[0-9a-f:]{2,39}$/i.test(v.text) && v.text.includes("::") || /^([0-9a-f]{1,4}:){7}[0-9a-f]{1,4}$/i.test(v.text)) {
+      let canon = "";
+      try { canon = new URL(`http://[${v.text}]/`).hostname.slice(1, -1); } catch { throw new NotHere("address"); }
+      if (/^::(ffff:)?[0-9a-f]{1,4}:[0-9a-f]{1,4}$|:5efe:/.test(canon)) throw new NotHere("an IPv4 address inside, printed with dots");
+      return `(COALESCE(${c} = ${quote(canon)}, false) OR ${also(`value = ${quote(canon)}`)})`;
+    }
     const net = /^(\d+)\.(\d+)\.(\d+)\.(\d+)\/(8|16|24|32)$/.exec(v.text);
     if (!net) throw new NotHere("address");
     const n = +net[5] / 8, prefix = net.slice(1, 1 + n).join(".") + (n < 4 ? "." : "");

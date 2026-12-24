@@ -24,12 +24,14 @@
     "graphology-layout-forceatlas2": "^0.10.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "sigma": "^4.1.4"
+    "sigma": "^4.1.4",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
     "@vitejs/plugin-react": "^6.4.0",
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2",
