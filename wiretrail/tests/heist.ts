@@ -8,6 +8,7 @@ import { prove } from "../server/src/analysis.ts";
 import { Case } from "../server/src/case.ts";
 import { tool } from "../server/src/config.ts";
 import { firstLook } from "../server/src/leads.ts";
+import { coloringRules } from "../server/src/stats.ts";
 import { check } from "./check.ts";
 
 export async function heistTests(id: string, folder: string, small: boolean) {
@@ -17,6 +18,7 @@ export async function heistTests(id: string, folder: string, small: boolean) {
   const near = (ns: string, iso: string, s: number) => assert.ok(Math.abs(Number(BigInt(ns) / 1_000_000n) - Date.parse(iso)) <= s * 1000, `${new Date(Number(BigInt(ns) / 1_000_000n)).toISOString()} is not near ${iso}`);
   /** The packets that a proof names are the ones that the generator marked. */
   const exact = async (filter: string, key: string) => { const e = event(key), { sql } = await c.where(filter), nums = await c.facts.numbers(`SELECT num FROM packets WHERE ${sql} ORDER BY num`); assert.equal(nums.length, e.count, key); if (e.count <= 400) assert.deepEqual(nums, e.packets, key); };
+  await check("the rows have Wireshark's colors", async () => { const rules = coloringRules(), used = await c.facts.rows<{ r: string }>(`SELECT DISTINCT color_rule r FROM packets WHERE color_rule IS NOT NULL`); assert.ok(rules.length > 10); assert.ok(used.length > 3 && used.every((x) => rules.some((y) => y.name === x.r)), used.map((x) => x.r).join()); });
   await check("every packet is there", () => { for (const i of c.items) assert.equal(i.split!.packets, truth.items[i.letter].packets, i.letter); });
   await check("program, check-ins, scan, copied plan and upload lead to the facilities computer", () => {
     for (const d of ["program", "checkin", "scan", "upload"]) { const l = of(d, "A"); assert.equal(l.length, 1, `${d}: ${l.length}`); assert.equal(l[0].whoName, truth.computer, d); assert.equal(l[0].severity, "serious", d); }

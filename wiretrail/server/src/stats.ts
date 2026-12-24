@@ -21,7 +21,7 @@ const S = quote(SEP);
 export interface ColorRule { name: string; filter: string; bg: string; fg: string }
 /** The rules the engine itself uses, read from its own file. Wiretrail only looks up the colors. */
 export function coloringRules(): ColorRule[] {
-  const file = [path.join(PROFILE, "colorfilters"), path.join(ENGINE, "colorfilters"), path.join(ENGINE, "..", "share", "wireshark", "colorfilters")].find((f) => fs.existsSync(f));
+  const file = [path.join(PROFILE, "colorfilters"), path.join(ENGINE, "colorfilters"), path.join(ENGINE, "..", "share", "wireshark", "colorfilters"), path.join(ENGINE, "..", "Resources", "share", "wireshark", "colorfilters")].find((f) => fs.existsSync(f));
   if (!file) return [];
   const hex = (s: string) => "#" + s.split(",").map((x) => Math.round(+x / 257).toString(16).padStart(2, "0")).join("");
   return fs.readFileSync(file, "utf8").split(/\r?\n/).flatMap((l) => { const m = /^@([^@]*)@(.*)@\[(\d+,\d+,\d+)\]\[(\d+,\d+,\d+)\]$/.exec(l); return m ? [{ name: m[1], filter: m[2], bg: hex(m[3]), fg: hex(m[4]) }] : []; });
