@@ -3,9 +3,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import readline from "node:readline";
 import { CORES, engineEnv, tool } from "./config.ts";
 import { FIELDS, SEP } from "./fields.ts";
 
@@ -71,6 +73,40 @@ export function decodePart(part: string, out: string, onProgress: (row: number) 
   return runToFile(args, out, onProgress, 15 * 60_000, signal);
 }
 
+/**
+ * Decodes one part, and does not let a single packet stop it. Some packets, by accident or made for it, send Wireshark's
+ * decoder into an endless loop or crash it. Such a packet is found, blanked in the part (blank says where it is and keeps
+ * its bytes), and left out of the result. Everything after it is decoded as usual.
+ */
+export async function decodePartFully(part: string, out: string, onProgress: (row: number) => void, blank: (seq: number) => boolean): Promise<RunOutcome & { skipped: number[] }> {
+  const skipped: number[] = [];
+  const run = (flush: boolean, stall: number) => {
+    const args = [...DECODE_OPTIONS, "--color", "-r", part, ...(flush ? ["-l"] : []), "-T", "fields", "-E", "separator=/t", "-E", `aggregator=${SEP}`, "-E", "occurrence=a", "-e", "frame.number"];
+    for (const f of FIELDS) args.push("-e", f.field);
+    return runToFile(args, out, onProgress, 15 * 60_000, undefined, stall);
+  };
+  let r = await run(false, STALL.first);
+  // The second look writes every row at once, so the packet after the last row is the one.
+  while (!r.ok && skipped.length < STALL.packets) {
+    r = await run(true, STALL.again);
+    if (r.ok) break;
+    const bad = r.rows + 1;
+    if (skipped.includes(bad) || !blank(bad)) break;
+    skipped.push(bad);
+  }
+  if (skipped.length) await dropRows(out, new Set(skipped));
+  return { ...r, skipped };
+}
+export const STALL = { first: 30_000, again: 10_000, packets: 25 };
+
+async function dropRows(file: string, rows: Set<number>) {
+  const temp = `${file}.tmp`, from = readline.createInterface({ input: fs.createReadStream(file, "latin1"), crlfDelay: Infinity }), to = fs.createWriteStream(temp, "latin1");
+  for await (const line of from) if (!rows.has(parseInt(line, 10)) && !to.write(line + "\n")) await once(to, "drain");
+  to.end();
+  await once(to, "close");
+  fs.rmSync(file); fs.renameSync(temp, file);
+}
+
 /** One field of every packet of a part. */
 export function columnPart(part: string, field: string, out: string): Promise<RunOutcome> {
   return runToFile([...DECODE_OPTIONS, "-r", part, "-T", "fields", "-E", "separator=/t", "-E", `aggregator=${SEP}`, "-E", "occurrence=a", "-e", "frame.number", "-e", field], out, () => {}, 5 * 60_000);
@@ -83,7 +119,7 @@ export async function completeField(start: string): Promise<{ f: string; n: stri
   return (r?.field ?? []).slice(0, 400).map((x: any) => ({ f: x.f, n: x.n ?? "", t: x.t ?? 0 }));
 }
 
-function runToFile(args: string[], out: string, onProgress: (row: number) => void, timeout: number, signal?: AbortSignal): Promise<RunOutcome> {
+function runToFile(args: string[], out: string, onProgress: (row: number) => void, timeout: number, signal?: AbortSignal, stall = 0): Promise<RunOutcome> {
   return new Promise((resolve) => {
     const fd = fs.openSync(out, "w");
     const child = spawn(tool("tshark"), args, { env: engineEnv(), stdio: ["ignore", fd, "pipe"], windowsHide: true });
@@ -93,7 +129,13 @@ function runToFile(args: string[], out: string, onProgress: (row: number) => voi
     const timer = setTimeout(() => { reason = "took too long"; child.kill(); }, timeout);
     const abort = () => { reason = "stopped"; child.kill(); };
     signal?.addEventListener("abort", abort, { once: true });
-    const poll = setInterval(() => onProgress(lastRow(out)), 250);
+    let seen = 0, moved = Date.now();
+    const poll = setInterval(() => {
+      const row = lastRow(out);
+      if (row !== seen) { seen = row; moved = Date.now(); }
+      else if (stall && Date.now() - moved > (seen ? stall : Math.max(stall, 30_000))) { reason = "got stuck"; child.kill(); }
+      onProgress(row);
+    }, 250);
     child.stderr!.setEncoding("utf8").on("data", (t: string) => { errors = (errors + t).slice(-2000); });
     child.on("error", (e) => { reason = e.message; });
     child.on("close", (code) => {

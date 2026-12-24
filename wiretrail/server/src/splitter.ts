@@ -363,6 +363,24 @@ function earlyRow(b: Buffer, at: number, num: number, part: number, flag: number
   b.writeUInt32LE(caplen, at + 16); b.writeUInt32LE(len, at + 20); b.writeBigInt64LE(ts, at + 24);
 }
 
+/** Where a packet of one part lies, by its place in that part. */
+export function placeOf(earlyFile: string, part: number, seq: number): { num: number; off: number; caplen: number } | null {
+  const fd = fs.openSync(earlyFile, "r"), b = Buffer.alloc(EARLY_ROW * 32768);
+  try {
+    for (let at = 0, n = 0, got; (got = fs.readSync(fd, b, 0, b.length, at)) > 0; at += got)
+      for (let o = 0; o + EARLY_ROW <= got; o += EARLY_ROW) if (b.readUInt32LE(o + 4) >> 4 === part && ++n === seq) return { num: b.readUInt32LE(o), off: b.readDoubleLE(o + 8), caplen: b.readUInt32LE(o + 16) };
+    return null;
+  } finally { fs.closeSync(fd); }
+}
+
+/** Packets that stop the decoder are zeros in the part. Their bytes are kept beside it, for the byte view and for exports. */
+const besides = (part: string) => `${part}.blanked.json`;
+export function blankPacket(part: string, place: { num: number; off: number; caplen: number }) {
+  const fd = fs.openSync(part, "r+"), b = Buffer.alloc(place.caplen);
+  try { fs.readSync(fd, b, 0, b.length, place.off + 28); const kept = blanked(part); kept[place.off] = b.toString("base64"); fs.writeFileSync(besides(part), JSON.stringify(kept)); fs.writeSync(fd, Buffer.alloc(b.length), 0, b.length, place.off + 28); } finally { fs.closeSync(fd); }
+}
+export function blanked(part: string): Record<string, string> { try { return JSON.parse(fs.readFileSync(besides(part), "utf8")); } catch { return {}; } }
+
 /** Reads the call setup text and remembers where the audio will go. */
 function learnMedia(text: string, media: Set<number>) {
   let session = 0;

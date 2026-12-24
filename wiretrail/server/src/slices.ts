@@ -6,6 +6,7 @@ import path from "node:path";
 import type { Case, Item } from "./case.ts";
 import { sharkd, SharkdError, udpPayloads } from "./engine.ts";
 import { PcapngWriter } from "./pcap.ts";
+import { blanked } from "./splitter.ts";
 
 export interface PacketRef { item: number; num: number; part: number; off: number; ts: string; caplen: number }
 export interface Slice { file: string; nums: number[]; whole: boolean; total: number }
@@ -95,7 +96,7 @@ function readSecrets(file: string, head: number): [number, Buffer][] {
 export function writeMixed(c: Case, refs: PacketRef[], file: string, labels = false, comment = "") {
   const w = new PcapngWriter(file, comment);
   const files = new Map<string, number>(), ifaces = new Map<string, number>();
-  const secretsDone = new Set<number>();
+  const secretsDone = new Set<number>(), originals = new Map<string, Record<string, string>>();
   try {
     for (const r of refs) {
       if (secretsDone.has(r.item)) continue;
@@ -118,7 +119,10 @@ export function writeMixed(c: Case, refs: PacketRef[], file: string, labels = fa
         ifaces.set(ik, (iface = w.addInterface(i.link, `item ${item.letter}: ${i.name}`)));
       }
       const note = labels ? Buffer.concat([PcapngWriter.option(1, Buffer.from(`${APP}: item ${item.letter}, packet ${r.num}`)), Buffer.alloc(4)]) : null;
-      w.addPacket(iface, BigInt(r.ts), head.subarray(28, 28 + r.caplen), r.caplen, head.readUInt32LE(24), note);
+      // An export holds what the evidence holds, also where the decoder had to be spared.
+      if (labels && !originals.has(key)) originals.set(key, blanked(path.join(c.partDir(item), partName(r.part))));
+      const original = originals.get(key)?.[r.off];
+      w.addPacket(iface, BigInt(r.ts), original ? Buffer.from(original, "base64") : head.subarray(28, 28 + r.caplen), r.caplen, head.readUInt32LE(24), note);
     }
   } finally { w.close(); for (const fd of files.values()) fs.closeSync(fd); }
 }
@@ -166,6 +170,7 @@ async function sliceAround(c: Case, p: PacketRow, all = false): Promise<Slice> {
 export async function packetDetail(c: Case, letter: string, num: number, whole = false) {
   const start = performance.now();
   const p = await rowOf(c, letter, num);
+  if (!p.decoded) return undecoded(c, p, letter, start);
   const slice = await sliceAround(c, p, whole);
   const frame = slice.nums.indexOf(num) + 1;
   const cutDone = performance.now();
@@ -180,6 +185,18 @@ export async function packetDetail(c: Case, letter: string, num: number, whole =
     span, item: letter, num, conv: p.conv, stream: p.tcp_stream !== null ? { kind: "tcp", n: p.tcp_stream } : p.udp_stream !== null ? { kind: "udp", n: p.udp_stream } : null, flag: p.flag, authority: p.flag ? withheld(c, p) : "", decoded: p.decoded, ts: p.ts, len: p.len, caplen: p.caplen,
     tree: d.tree, bytes: d.bytes ?? "", sources: d.ds ?? [], follow: (d.fol ?? []).filter((f: string[]) => typeof f[1] === "string" && f[1]).map((f: string[]) => f[0]), color: d.bg ? { bg: d.bg, fg: d.fg } : null,
     slice: { packets: slice.nums.length, conversation: slice.total, whole: slice.whole }, ms: { cut: cutDone - start, decode: performance.now() - cutDone },
+  };
+}
+
+/** A packet the decoder cannot take. Its bytes are shown as they are, and nobody asks the decoder again. */
+async function undecoded(c: Case, p: PacketRow, letter: string, start: number) {
+  const { off } = await c.facts.one<{ off: number }>(`SELECT off FROM packets WHERE item=${p.item} AND num=${p.num}`), file = path.join(c.partDir(c.items[p.item - 1]), partName(p.part)), t = Number(p.ts) / 1e6;
+  let bytes = blanked(file)[off];
+  if (!bytes) { const fd = fs.openSync(file, "r"), b = Buffer.alloc(p.caplen); try { fs.readSync(fd, b, 0, b.length, off + 28); } finally { fs.closeSync(fd); } bytes = b.toString("base64"); }
+  return {
+    span: { t0: t, t1: t, es: null, ed: null }, item: letter, num: p.num, conv: p.conv, stream: null, flag: p.flag, authority: p.flag ? withheld(c, p) : "", decoded: false, ts: p.ts, len: p.len, caplen: p.caplen,
+    tree: [{ l: `Item ${letter}, packet ${p.num}: ${p.len} bytes on wire, ${p.caplen} bytes captured. Not decoded: Wireshark's decoder stops on this packet or stopped before it. These are its bytes.` }], bytes, sources: [], follow: [], color: null,
+    slice: { packets: 1, conversation: 1, whole: true }, ms: { cut: performance.now() - start, decode: 0 },
   };
 }
 

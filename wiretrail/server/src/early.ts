@@ -34,7 +34,7 @@ export async function earlyList(c: Case, offset: number, limit: number) {
   if (!refs.length) return { total, offset, rows: [] };
   // Without a list of its own, the engine gives the columns of Wireshark's first start: number, time, source, destination, protocol, length, info.
   const file = sliceOf(c, refs), r: any[] = await sharkd.use(file, (s) => s.call("frames", {}, 60_000));
-  return { total, offset, rows: refs.map((x, i) => ({ item: letter, num: x.num, t: Number(BigInt(x.ts) / 1000n) / 1000, len: x.len, src: r[i]?.c?.[2] ?? "", dst: r[i]?.c?.[3] ?? "", proto: r[i]?.c?.[4] ?? "", info: x.flag ? notCaptured(r[i]?.c?.[6] ?? "") : r[i]?.c?.[6] ?? "", bg: r[i]?.bg ?? "", fg: r[i]?.fg ?? "" })) };
+  return { total, offset, rows: refs.map((x, i) => ({ item: letter, num: x.num, t: Number(x.ts) / 1e6, len: x.len, src: r[i]?.c?.[2] ?? "", dst: r[i]?.c?.[3] ?? "", proto: (r[i]?.c?.[4] ?? "").replace(/^TLSv[\d.]+$/, "TLS")   /* the version is agreed on in the handshake, which may lie before this page */, info: x.flag ? notCaptured(r[i]?.c?.[6] ?? "") : r[i]?.c?.[6] ?? "", bg: r[i]?.bg ?? "", fg: r[i]?.fg ?? "" })) };
 }
 
 /** One packet, decoded with the packets around it. */

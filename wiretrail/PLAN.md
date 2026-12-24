@@ -42,7 +42,7 @@ Rules for this round:
 | First look, records others may hold, indicators with CSV and STIX, list check, find anywhere, local time, ATT&CK numbers | Every line opens packets, counts equal the packets behind them | done |
 | 3D: through time, and landscape | The beams add up to all conversations, each opens its own | done |
 | Samples, and huge captures on demand | 6 million packets work | done |
-| Any capture through every screen | `tests any` finds nothing new | 223 of about 2,500 files done, chosen evenly. It found eleven flaws, all fixed. The rest is still to do |
+| Any capture through every screen | `tests any` finds nothing new | done in round four, see below |
 
 Known and not ours: sharkd 4.6.0 crashes when it follows some SIP streams with audio, and takes too long or too much memory on single packets of a few rare protocols. The app says so and goes on.
 
@@ -115,3 +115,5 @@ Last full rehearsal: December 23, 2026, evening, with the five files dropped ont
 | Packets before decoding ends | The list opens as soon as a capture is split, and its rows equal the final ones | done, 14 s instead of 55 s for 1.7 million packets |
 | Nothing else to install | The decoder comes along, without the programs that record traffic, and decodes the same as the full installation | done, `tools/engine.mjs` |
 | A signed program | Windows no longer warns | open, needs a certificate that somebody pays for |
+| Any capture through every screen | All 2,773 sample captures of Wireshark under 3 MB; 232 of them hold no usable packet | done. It found eight more flaws, all fixed and tried again |
+| One packet cannot stop the program | A packet that sends the decoder into an endless loop or crashes it is skipped alone, named in Intake, and exported with its bytes | done. `ncp_robust.pcap.gz` does this to Wireshark 4.6.0 itself |

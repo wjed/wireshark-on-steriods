@@ -12,11 +12,12 @@ import { spawnSync } from "node:child_process";
 import { analyze, type Analysis } from "./analysis.ts";
 import { CORES, DATA, engineEnv, rules, tool } from "./config.ts";
 import { CustodyLog } from "./custody.ts";
-import { checkFilter, columnPart, decodePart, decodeSettings, discard, filterPart, inParallel, sha256File, sharkd } from "./engine.ts";
+import { checkFilter, columnPart, decodePartFully, decodeSettings, discard, filterPart, inParallel, sha256File, sharkd } from "./engine.ts";
 import { Facts, fromId, packetId, quote } from "./facts.ts";
 import { BY_FIELD } from "./fields.ts";
 import { FilterError, plan, type Names } from "./filter.ts";
 import { detectFormat } from "./pcap.ts";
+import { blankPacket, placeOf } from "./splitter.ts";
 import type { PartInfo, SplitJob, SplitPolicy, SplitResult } from "./splitter.ts";
 
 export type Role = "field" | "intake" | "analysis" | "review";
@@ -39,7 +40,7 @@ export interface Item {
   requests: { id: string; pair: string; packets: number; reason: string; role: string; person: string; time: string; status: "open" | "approved" | "refused"; answer: string }[];
   receivedAt: string; stages: Partial<Record<Stage, string>>; holder: Role; holderSince: string;
   clockOffsetNs: string; unsealed: boolean; opened: { pair: string; reason: string; role: string; time: string }[];
-  split: Omit<SplitResult, "parts" | "indexFile" | "earlyFile"> & { parts: PartInfo[] } | null;
+  split: Omit<SplitResult, "parts" | "indexFile" | "earlyFile"> & { parts: PartInfo[]; /** Packets that were kept but that the decoder did not manage. */ undecoded?: number } | null;
   problems: Problem[]; error: string; timings: Record<string, number>; settings: unknown;
 }
 
@@ -260,7 +261,7 @@ export class Case extends EventEmitter {
           i.status = "ready"; i.stages.analyzed = now(); i.holder = "analysis"; i.holderSince = now();
           i.timings.analyze = (performance.now() - t) / 1000;
           this.saveItem(i);
-          this.custody.add("analysis", "Analysis finished", i.letter, { packetsDecoded: i.split?.kept ?? 0 });
+          this.custody.add("analysis", "Analysis finished", i.letter, { packetsDecoded: (i.split?.kept ?? 0) - (i.split?.undecoded ?? 0) });
         }
       } catch (e) {
         for (const i of touched) { i.status = "failed"; i.error = `Analysis failed: ${(e as Error).message}`; this.saveItem(i); }
@@ -329,18 +330,21 @@ export class Case extends EventEmitter {
     let last = 0;
     const sorted = [...split.parts].sort((a, b) => b.packets - a.packets);
     const failures: { part: string; error: string; rows: number; packets: number }[] = [];
+    const bad: number[] = [];
     await inParallel(sorted, width, async (part, lane) => {
       const l = work.lanes[lane];
       l.part = part.file; l.done = 0; l.total = part.packets;
-      const r = await decodePart(path.join(dir, part.file), path.join(dir, `${part.file}.tsv`), (row) => {
+      const nums: number[] = [];
+      const r = await decodePartFully(path.join(dir, part.file), path.join(dir, `${part.file}.tsv`), (row) => {
         l.done = row;
         done.set(part.file, row);
         work.packets = [...done.values()].reduce((a, b) => a + b, 0);
         work.fraction = split.kept ? work.packets / split.kept : 1;
         work.rate = work.packets / ((performance.now() - decodeStart) / 1000);
         if (performance.now() - last > 100) { last = performance.now(); push(); }
-      });
+      }, (seq) => { const at = placeOf(split.earlyFile, parseInt(part.file.slice(5), 10), seq); if (!at) return false; blankPacket(path.join(dir, part.file), at); nums.push(at.num); return true; });
       work.partsDone++;
+      bad.push(...nums);
       if (!r.ok) failures.push({ part: part.file, error: r.error, rows: r.rows, packets: part.packets });
     });
     item.timings.decode = (performance.now() - decodeStart) / 1000;
@@ -361,19 +365,19 @@ export class Case extends EventEmitter {
     this.engineResults.clear();
     this.columns.clear();
     const { indexFile: _, earlyFile, ...rest } = split;
-    item.split = rest;
+    item.split = { ...rest, undecoded: (await this.facts.one<{ n: number }>(`SELECT count(*)::INTEGER n FROM packets WHERE item=${item.id} AND NOT decoded`)).n };
     this.early = null;
     discard(earlyFile);
     item.settings = decodeSettings();
     item.stages.processed = now();
-    this.findProblems(item, failures);
+    this.findProblems(item, failures, bad.sort((a, b) => a - b));
     this.saveItem(item);
     this.custody.add("intake", "Processed", item.letter, {
-      packets: split.packets, decoded: split.kept, sealed: split.sealed, cutToAddressing: split.stripped, engine: (item.settings as any).engine, clockCorrectionSeconds: Number(BigInt(item.clockOffsetNs)) / 1e9,
+      packets: split.packets, decoded: split.kept - (item.split.undecoded ?? 0), notDecoded: item.split.undecoded ?? 0, sealed: split.sealed, cutToAddressing: split.stripped, engine: (item.settings as any).engine, clockCorrectionSeconds: Number(BigInt(item.clockOffsetNs)) / 1e9,
     });
   }
 
-  private findProblems(item: Item, failures: { part: string; error: string; rows: number; packets: number }[]) {
+  private findProblems(item: Item, failures: { part: string; error: string; rows: number; packets: number }[], bad: number[]) {
     const s = item.split!;
     const keep = item.problems.filter((p) => ["duration", "duplicate", "sourcehash"].includes(p.kind));
     const old = new Map(item.problems.map((p) => [p.id, p]));
@@ -394,6 +398,7 @@ export class Case extends EventEmitter {
     }
     if (s.hidden) add({ id: "hidden", kind: "hidden", state: "info", title: `${count(s.hidden)} packets belong to people the order does not cover`, text: `Only addressing was kept for them. The order covers ${(item.authority.devices ?? []).join(", ")}. An analyst can ask to open one conversation, with a reason. Review decides, and both go into the custody log.` });
     if (!item.authority.content) add({ id: "content", kind: "content", state: "info", title: "Addressing only", text: `This authority does not allow reading content. ${count(s.stripped)} packets were cut down to addresses, ports, sizes and times before anything was decoded.` });
+    if (bad.length) add({ id: "stops", kind: "decoder", state: "info", title: `${bad.length === 1 ? "One packet stops" : `${count(bad.length)} packets stop`} the decoder`, text: `Wireshark's decoder gets stuck or crashes on packet${bad.length === 1 ? "" : "s"} ${bad.slice(0, 25).map(count).join(", ")}. ${bad.length === 1 ? "It is" : "They are"} listed as "not decoded" with ${bad.length === 1 ? "its" : "their"} bytes, and everything else was decoded. Damaged packets do this, and so can packets that somebody made to blind the tools of an analyst.` });
     for (const f of failures) add({ id: `decoder-${f.part}`, kind: "decoder", state: "info", title: "Part of this item could not be decoded", text: `The decoder stopped on ${f.part} after ${count(f.rows)} of ${count(f.packets)} packets (${f.error}). The rest are listed with addresses and times missing, marked "not decoded". Other parts are complete.` });
     item.problems = keep;
   }

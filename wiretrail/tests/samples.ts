@@ -4,11 +4,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { Case } from "../server/src/case.ts";
-import { DATA } from "../server/src/config.ts";
-import { sharkd } from "../server/src/engine.ts";
+import { DATA, ROOT } from "../server/src/config.ts";
+import { earlyDetail, earlyList } from "../server/src/early.ts";
+import { sharkd, STALL } from "../server/src/engine.ts";
+import { packetDetail, refsFor, writeMixed } from "../server/src/slices.ts";
 import { readCapture } from "../server/src/pcap.ts";
 import { FOLDER, makeHuge, samples } from "../server/src/samples.ts";
-import { check } from "./check.ts";
+import { packetList } from "../server/src/views.ts";
+import { check as checkOne } from "./check.ts";
 
 const has = (c: Case, detector: string) => c.analysis!.alerts.some((a) => a.detector === detector && a.severity !== "low");
 const PROMISES: Record<string, (c: Case) => void> = {
@@ -34,11 +37,59 @@ async function open(files: string[], look: (c: Case) => void) {
     look(c);
   } finally { await sharkd.forget(""); c.close(); fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
 }
-export async function sampleTests() {
+/** With a word, only the tests that have it in their name. */
+export async function sampleTests(only = "") {
+  const check = (name: string, run: () => unknown) => (name.includes(only) ? checkOne(name, run as () => Promise<void>) : Promise.resolve());
   const list = samples();
   await check("nine samples are there, each with a description", () => assert.ok(list.length === 9 && list.every((s) => s.title && s.look && s.size > 1000)));
   for (const s of list) await check(`sample ${s.file}`, () => open([path.join(FOLDER, s.file)], PROMISES[s.file.slice(0, 2)]));
   await check("samples 02 and 09 together: the same computer in two networks", () => open(["02-check-ins.pcapng", "09-shared-wifi.pcapng"].map((f) => path.join(FOLDER, f)), (c) => { const m = c.analysis!.matches.find((x) => x.a.item !== x.b.item && x.confidence !== "low"); assert.ok(m, "no match"); }));
+  await check("while a capture is still being decoded, its packets can be read, and they equal the final ones", async () => {
+    const id = `early-${process.pid}`, home = path.join(DATA, "cases", id), file = path.join(FOLDER, "01-office-morning.pcapng");
+    const c = await Case.open(id, { id, name: id, summary: "", question: "", created: new Date().toISOString(), quick: true });
+    try {
+      const i = c.expect({ title: "x", file: "x", collectedBy: "", where: "", how: "", authority: { type: "sample", reference: "", start: "1970-01-01T00:00:00Z", end: "2200-01-01T00:00:00Z", content: true, devices: [] } });
+      await c.receiveFile(i, file, "intake");
+      while (!c.early && i.status !== "ready" && i.status !== "failed") await new Promise((r) => setTimeout(r, 5));
+      const [start, middle, one] = await Promise.all([earlyList(c, 0, 100), earlyList(c, 20_000, 100), earlyDetail(c, 20_050)]);
+      assert.equal(i.split, null, "decoding was over before the list was read");
+      await c.settled();
+      assert.equal(c.early, null);
+      assert.equal(start.total, i.split!.kept);
+      let pieces = 0;
+      for (const e of [start, middle]) {
+        const f = await packetList(c, "", e.offset, 100);
+        assert.deepEqual(e.rows.map((x: any) => [x.num, x.len, Math.round(x.t * 1000)]), f.rows.map((x: any) => [x.num, x.len, Math.round(x.t * 1000)]));
+        // Without the packets before it, a piece of a longer message is only TCP. Everything else has to be the same.
+        const other = e.rows.map((x: any, n: number) => [x.num, x.src, f.rows[n].src, x.proto, f.rows[n].proto]).filter((x: any[]) => /^[\d.]+$/.test(x[1]) && (x[1] !== x[2] || (x[3] !== x[4] && x[3] !== "TCP" && !(x[3] === "TLS" && /^(TLS|TCP)/.test(x[4])))));
+        assert.equal(other.length, 0, `differs: ${other.slice(0, 5).join(" | ")}`);
+        pieces += e.rows.filter((x: any, n: number) => x.proto === "TCP" && f.rows[n].proto !== "TCP").length;
+      }
+      assert.ok(pieces <= 10, `${pieces} of 200 rows know less than the final list`);
+      assert.equal(one.num, middle.rows[50].num); assert.ok(one.tree.length > 1 && one.bytes.length > 10);
+    } finally { await sharkd.forget(""); c.close(); fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
+  });
+  await check("a packet that sends the decoder into a loop is skipped alone, and keeps its bytes", async () => {
+    const id = `stuck-${process.pid}`, home = path.join(DATA, "cases", id), file = path.join(ROOT, "..", "test", "captures", "ncp_robust.pcap.gz"), was = { ...STALL };
+    Object.assign(STALL, { first: 4000, again: 4000 });
+    const c = await Case.open(id, { id, name: id, summary: "", question: "", created: new Date().toISOString(), quick: true });
+    try {
+      const i = c.expect({ title: "x", file: "x.gz", collectedBy: "", where: "", how: "", authority: { type: "sample", reference: "", start: "1970-01-01T00:00:00Z", end: "2200-01-01T00:00:00Z", content: true, devices: [] } });
+      await c.receiveFile(i, file, "intake"); await c.settled();
+      const bad = await c.facts.rows<{ num: number; caplen: number }>("SELECT num, caplen FROM packets WHERE NOT decoded ORDER BY num"), n = i.split!.kept;
+      assert.equal(i.status, "ready", i.error);
+      assert.ok(bad.length >= 1 && bad.length < n / 4, `${bad.length} of ${n} packets are not decoded`);
+      assert.ok(i.problems.some((p) => p.id === "stops" && p.text.includes(String(bad[0].num))));
+      assert.equal(i.split!.undecoded, bad.length);
+      const d = await packetDetail(c, "A", bad[0].num);
+      const raw = Buffer.from(d.bytes, "base64"); assert.equal(raw.length, bad[0].caplen); assert.ok(raw.some((x) => x));
+      const out = path.join(home, "all.pcapng"); let seen = 0;
+      writeMixed(c, await refsFor(c, "true", 1000), out, true);
+      readCapture(out, (p) => { seen++; if (seen === bad[0].num) assert.deepEqual(Buffer.from(p.data), raw); });
+      assert.equal(seen, n);
+      console.log(`        ${n} packets, not decoded: ${bad.map((x) => x.num).join(", ")}`);
+    } finally { Object.assign(STALL, was); await sharkd.forget(""); c.close(); fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); }
+  });
   await check("a made capture has the packets asked for, in order, with addresses that differ", async () => {
     const f = await makeHuge(120_000), nets = new Set<number>();
     let last = 0n, n = 0;
