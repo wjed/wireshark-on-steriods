@@ -4,6 +4,7 @@
 import { isPrivate, hostNames } from "./analysis.ts";
 import type { Case } from "./case.ts";
 import { quote } from "./facts.ts";
+import { notCaptured } from "./slices.ts";
 
 const LIST = `id, item, num, (ts/1000000.0)::DOUBLE t, src, dst, col_protocol proto, len, col_info info, conv, flag::INTEGER flag, decoded, tcp_flags tf, http_response_code code`;
 
@@ -15,7 +16,7 @@ export async function packetList(c: Case, filter: string, offset: number, limit:
     page(c, w.sql, offset, limit),
   ]);
   const names = await hostNames(c);
-  for (const r of rows) { r.sn = names(r.item, r.src); r.dn = names(r.item, r.dst); r.item = c.letterOf(r.item); delete r.id; }
+  for (const r of rows) { r.sn = names(r.item, r.src); r.dn = names(r.item, r.dst); if (r.flag && r.info) r.info = notCaptured(r.info); r.item = c.letterOf(r.item); delete r.id; }
   return { filter, total: total.n, bytes: total.bytes ?? 0, t0: total.t0, t1: total.t1, offset, rows, by: w.by, ms: +(performance.now() - start).toFixed(1) };
 }
 
@@ -31,9 +32,12 @@ export async function positionOf(c: Case, filter: string, letter: string, num: n
   const { sql } = await c.where(filter);
   const item = c.item(letter);
   const p = await c.facts.one<{ ts: string; id: string }>(`SELECT ts::VARCHAR ts, id::VARCHAR id FROM packets WHERE id=${item.id}::BIGINT*4294967296+${num}`);
-  if (!p) return { index: -1 };
+  if (!p) {
+    const gone = item.split && num > 0 && num <= item.split.packets;
+    return { index: -1, reason: gone ? `Packet ${num} of item ${letter} is sealed: it lies outside the authorized dates. It was counted and never decoded.` : `Item ${letter} has no packet ${num}.` };
+  }
   const r = await c.facts.one<{ n: number; there: boolean }>(`SELECT count(*) FILTER (ts < ${p.ts} OR (ts=${p.ts} AND id < ${p.id}))::INTEGER n, bool_or(id=${p.id}) there FROM packets WHERE ${sql}`);
-  return { index: r.there ? r.n : -1 };
+  return { index: r.there ? r.n : -1, reason: r.there ? "" : `Packet ${num} of item ${letter} does not match this filter.` };
 }
 
 export const conj = (...parts: string[]) => parts.filter((p) => p.trim()).map((p) => (/\|\|/.test(p) ? `(${p})` : p)).join(" && ");
@@ -56,7 +60,8 @@ export async function overview(c: Case, filter: string) {
   const both = (col: string) => conj(filter, col);
   const [time, protocols, talkers, servers, asked, items, cookies, codes] = await Promise.all([
     f.rows(`SELECT item, ((ts - ${base})//${step})::INTEGER b, count(*)::INTEGER n, sum(len)::BIGINT bytes FROM packets WHERE ${sql} GROUP BY 1,2 ORDER BY 2`),
-    f.rows(`SELECT col_protocol p, count(*)::INTEGER n, sum(len)::BIGINT bytes FROM packets WHERE ${sql} AND col_protocol IS NOT NULL GROUP BY 1 ORDER BY 3 DESC LIMIT 14`),
+    // Counted by conversation: the packets that carry a TLS session count as TLS, not as bare TCP.
+    f.rows(`SELECT COALESCE(v.app, x.col_protocol, 'not decoded') p, sum(n)::INTEGER n, sum(bytes)::BIGINT bytes FROM (SELECT conv, any_value(col_protocol) col_protocol, count(*) n, sum(len) bytes FROM packets WHERE ${sql} GROUP BY 1) x LEFT JOIN convs v USING (conv) GROUP BY 1 ORDER BY 3 DESC LIMIT 14`),
     f.rows(`WITH x AS (SELECT item, src ip, len, true o FROM packets WHERE ${sql} UNION ALL SELECT item, dst, len, false FROM packets WHERE ${sql}) SELECT x.item, x.ip, sum(len)::BIGINT bytes, sum(CASE WHEN o THEN len ELSE 0 END)::BIGINT sent, count(*)::INTEGER n FROM x JOIN hosts h USING (item, ip) WHERE h.local GROUP BY 1,2 ORDER BY 3 DESC LIMIT 12`),
     f.rows(`WITH x AS (SELECT item, src ip, len FROM packets WHERE ${sql} UNION ALL SELECT item, dst, len FROM packets WHERE ${sql}) SELECT arg_max(item, length(h.name)) item, ip, sum(len)::BIGINT bytes, count(*)::INTEGER n FROM x JOIN hosts h USING (item, ip) WHERE NOT h.local AND NOT ${isPrivate("ip")} GROUP BY 2 ORDER BY 3 DESC LIMIT 12`),
     f.rows(`SELECT dns_qry_name q, count(*)::INTEGER n, count(DISTINCT src)::INTEGER who FROM packets WHERE ${sql} AND dns_flags_response=0 AND dns_qry_name IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 12`),
@@ -75,7 +80,7 @@ export async function overview(c: Case, filter: string) {
     browsers: cookies.n, by, ms: +(performance.now() - start).toFixed(1),
   };
 }
-const protocolFilter = (label: string) => `wr.proto == ${text(label)}`;
+const protocolFilter = (label: string) => `wr.app == ${text(label)}`;
 export const timeFilter = (t0: number, t1: number) => `frame.time_epoch >= ${epoch(BigInt(Math.round(t0)) * 1_000_000n)} && frame.time_epoch < ${epoch(BigInt(Math.round(t1)) * 1_000_000n)}`;
 
 // Entity lists and pages ------------------------------------------------------------------------

@@ -13,12 +13,14 @@ export const GENESIS = "0".repeat(64);
 export class CustodyLog {
   private last: { seq: number; hash: string };
   /** `head` is a second copy of the last entry's number and hash, kept outside the log to catch a shortened one. */
+  /** Who is at the screen, if they gave a name. There are no logins in this demonstration. */
+  person = "";
   constructor(readonly file: string, private head: { get(): { seq: number; hash: string } | null; set(v: { seq: number; hash: string }): void }) {
     this.last = head.get() ?? { seq: 0, hash: GENESIS };
   }
 
   add(role: string, action: string, item = "", detail: Record<string, unknown> = {}): CustodyEntry {
-    const body = { seq: this.last.seq + 1, time: new Date().toISOString(), role, action, item, detail: JSON.parse(JSON.stringify(detail)), prev: this.last.hash };
+    const body = { seq: this.last.seq + 1, time: new Date().toISOString(), role, action, item, detail: JSON.parse(JSON.stringify(this.person && role !== "system" ? { ...detail, person: this.person } : detail)), prev: this.last.hash };
     const entry = { ...body, hash: digest(body) };
     const fd = fs.openSync(this.file, "a");
     try { fs.writeSync(fd, JSON.stringify(entry) + "\n"); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }

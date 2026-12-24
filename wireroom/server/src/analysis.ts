@@ -9,6 +9,7 @@ import { inParallel, sharkd } from "./engine.ts";
 import { quote } from "./facts.ts";
 import { matchDevices, type Match } from "./match.ts";
 import { cut, type PacketRef } from "./slices.ts";
+import { findLinks, type Links } from "./links.ts";
 import { tellStory, type StoryEvent } from "./story.ts";
 
 /** A statement's source: a filter that anyone can rerun, and what it returned at the time. */
@@ -17,10 +18,10 @@ export interface FileFact {
   id: string; item: string; conv: number; num: number; name: string; size: number; sha256: string; type: string; via: string; host: string; uri: string;
   from: string; to: string; ts: string; inside: string; program: boolean; filter: string;
 }
-export interface CallFact { id: string; item: string; from: string; to: string; ts: string; seconds: number; answered: boolean; audio: string; streams: number; filter: string; caller: string; callId: string }
+export interface CallFact { id: string; item: string; from: string; to: string; ts: string; seconds: number; answered: boolean; audio: string; streams: number; filter: string; caller: string; callId: string; end: string }
 export interface AccountFact { item: string; service: string; user: string; host: string; client: string; num: number; ts: string; clear: boolean; secretLength: number; filter: string }
 export interface Analysis {
-  version: number; at: string; files: FileFact[]; calls: CallFact[]; accounts: AccountFact[]; alerts: Alert[]; matches: Match[]; story: StoryEvent[]; notes: string[]; seconds: Record<string, number>;
+  version: number; at: string; files: FileFact[]; calls: CallFact[]; accounts: AccountFact[]; alerts: Alert[]; matches: Match[]; links: Links; story: StoryEvent[]; notes: string[]; seconds: Record<string, number>;
 }
 
 export async function prove(c: Case, filter: string): Promise<Proof> {
@@ -55,6 +56,8 @@ async function tables(c: Case) {
       sum(CASE WHEN p.src<>v.a THEN COALESCE(p.tcp_len, p.udp_length-8, 0) ELSE 0 END)::BIGINT i FROM packets p JOIN convs v USING (conv) GROUP BY 1`);
   await run(`UPDATE convs SET out_bytes=flow.o, in_bytes=flow.i FROM flow WHERE flow.conv=convs.conv`);
   await run(`DROP TABLE flow`);
+  // In one pass the decoder labels the first packets of a TLS 1.3 session "TLSv1.2". Use the version the session agreed on.
+  await run(`UPDATE packets SET col_protocol = v.app FROM convs v WHERE v.conv=packets.conv AND starts_with(packets.col_protocol,'TLSv') AND starts_with(v.app,'TLSv') AND packets.col_protocol <> v.app`);
   // Which names each address goes by, and where that was seen.
   await run(`CREATE OR REPLACE TABLE ipnames AS
     SELECT item, dns_a ip, dns_qry_name AS name, 'DNS answer' how, min(num) num, count(*)::INTEGER n FROM packets WHERE dns_a IS NOT NULL AND dns_flags_response=1 GROUP BY 1,2,3
@@ -122,6 +125,7 @@ async function recoverFiles(c: Case, notes: string[]): Promise<FileFact[]> {
           const base = { item: item.letter, conv: job.conv, num, via: job.kind, host: o.hostname || uri.h || v.host || "", uri: uri.u ?? "", from: p.src, to: p.dst, ts: p.ts, filter: convFilter(item.letter, v) };
           let name = String(o.filename ?? "").replace(/^\\+$/, "").split(/[\\/]/).pop()!.split("?")[0];
           for (const f of job.kind === "http" ? unpackForm(data) : [{ name: "", data, inside: "" }]) {
+            if (f.data.length < 100) continue;          // one-word answers of web servers are not files
             const sha256 = crypto.createHash("sha256").update(f.data).digest("hex");
             const stored = path.join(dir, sha256);
             if (!fs.existsSync(stored)) fs.writeFileSync(stored, f.data);
@@ -190,7 +194,7 @@ async function findCalls(c: Case, notes: string[]): Promise<CallFact[]> {
     const item = c.items[r.item - 1];
     const call: CallFact = {
       id: crypto.createHash("sha1").update(`${item.letter}${r.id}`).digest("hex").slice(0, 12), item: item.letter, from: r.f ?? "?", to: r.t ?? "?", ts: r.ts, answered: !!r.up,
-      seconds: r.up ? Number(BigInt(r.bye ?? r.last) - BigInt(r.up)) / 1e9 : 0, audio: "", streams: 0, caller: r.caller, callId: r.id, filter: `wr.item == "${item.letter}" && sip.Call-ID == "${r.id}"`,
+      seconds: r.up ? Number(BigInt(r.bye ?? r.last) - BigInt(r.up)) / 1e9 : 0, audio: "", streams: 0, caller: r.caller, callId: r.id, end: r.bye ?? r.last, filter: `wr.item == "${item.letter}" && sip.Call-ID == "${r.id}"`,
     };
     if (r.up) {
       try {
@@ -200,7 +204,8 @@ async function findCalls(c: Case, notes: string[]): Promise<CallFact[]> {
           const tap = await s.call("tap", { tap0: "rtp-streams" }, 60_000);
           const tracks: Buffer[] = [];
           for (const x of (tap.taps?.[0]?.streams ?? []).slice(0, 4)) {
-            const d = await s.call("download", { token: `rtp:${x.saddr}_${x.sport}_${x.daddr}_${x.dport}_${x.ssrc}` }, 60_000).catch(() => null);
+            const d = await s.call("download", { token: `rtp:${x.saddr}_${x.sport}_${x.daddr}_${x.dport}_${x.ssrc}` }, 60_000)
+              .catch((e) => { notes.push(`One direction of a call in item ${item.letter} could not be turned into sound: ${(e as Error).message}`); return null; });
             if (d?.data) tracks.push(Buffer.from(d.data, "base64"));
           }
           call.streams = tracks.length;
@@ -263,8 +268,10 @@ export async function analyze(c: Case): Promise<Analysis> {
   const accounts = await step("accounts", () => findAccounts(c));
   const calls = await step("calls", () => findCalls(c, notes));
   const files = await step("files", () => recoverFiles(c, notes));
-  const matches = await step("match", () => matchDevices(c, accounts));
-  const alerts = await step("detect", () => detect(c, { files, calls, accounts, matches }));
-  const story = await step("story", () => tellStory(c, { files, calls, accounts, matches, alerts }));
-  return { version: 1, at: new Date().toISOString(), files, calls, accounts, alerts, matches, story, notes, seconds };
+  const links = await step("links", () => findLinks(c));
+  const matches = await step("match", () => matchDevices(c, accounts, links));
+  const found = { files, calls, accounts, matches, links };
+  const alerts = await step("detect", () => detect(c, found));
+  const story = await step("story", () => tellStory(c, { ...found, alerts }));
+  return { version: 1, at: new Date().toISOString(), files, calls, accounts, alerts, matches, links, story, notes, seconds };
 }

@@ -14,7 +14,7 @@ export async function takeIn(folder: string, id: string, opts: { decide?: boolea
   const log = opts.log ?? console.log;
   const sheet = JSON.parse(fs.readFileSync(path.join(folder, "case.json"), "utf8"));
   fs.rmSync(path.join(DATA, "cases", id), { recursive: true, force: true });
-  const c = await Case.open(id, { id, name: sheet.name, summary: sheet.summary, question: sheet.question, created: new Date().toISOString(), deliveryFolder: folder, demo: true, first: path.basename(folder) === "silent-harbor" });
+  const c = await Case.open(id, { id, name: sheet.name, summary: sheet.summary, question: sheet.question, timeNote: sheet.timeNote, created: new Date().toISOString(), deliveryFolder: folder, demo: true, first: path.basename(folder) === "silent-harbor" });
   for (const i of sheet.items) c.expect(i);
   await Promise.all(c.items.map(async (i, n) => { await new Promise((r) => setTimeout(r, n * 30)); await c.receiveFile(i, path.join(folder, i.fileName), "intake"); }));
   await c.settled();
@@ -114,10 +114,12 @@ async function measure(from: string) {
   for (const x of await c.facts.rows<{ num: number }>("SELECT num FROM packets USING SAMPLE 40")) packets.push(await time(() => packetDetail(c, "A", x.num)));
   clearInterval(watch);
   const truth = JSON.parse(fs.readFileSync(path.join(from, "truth.json"), "utf8"));
+  const rare: number[] = [];
+  for (const f of ["tcp.analysis.flags", "ip.ttl < 60 && tcp", 'frame contains "password"']) { const t = performance.now(); await packetList(c, f, 0, 200); rare.push((performance.now() - t) / 1000); }
   const result = {
     date: new Date().toISOString().slice(0, 10), computer: `${os.cpus()[0].model.trim()}, ${Math.round(os.totalmem() / 2 ** 30)} GB of memory`, packets: truth.items.A.packets, bytes: truth.items.A.bytes,
     old: { open: +old.open.toFixed(1), filter: +middle(old.each).toFixed(1), filters: old.each.map((x) => +x.toFixed(1)), memoryGb: +(memory / 1e9).toFixed(1), how: "sharkd, Wireshark's own engine without its window, loaded the whole file and ran each filter over it. The window adds a little to each time." },
-    now: { searchable: +i.timings.searchable.toFixed(1), steps: i.timings, filter: +middle(now).toFixed(3), filters: now.map((x) => +x.toFixed(3)), packet: +middle(packets).toFixed(3), slowestPacket: +Math.max(...packets).toFixed(3), memoryGb: +(peak / 1e9).toFixed(1) }, filters,
+    now: { searchable: +i.timings.searchable.toFixed(1), steps: i.timings, rare: +middle(rare).toFixed(1), rareFilters: rare.map((x) => +x.toFixed(1)), filter: +middle(now).toFixed(3), filters: now.map((x) => +x.toFixed(3)), packet: +middle(packets).toFixed(3), slowestPacket: +Math.max(...packets).toFixed(3), memoryGb: +(peak / 1e9).toFixed(1) }, filters,
   };
   fs.writeFileSync(path.join(ROOT, "docs", "measured.json"), JSON.stringify(result, null, 1) + "\n");
   console.log(JSON.stringify(result.now));

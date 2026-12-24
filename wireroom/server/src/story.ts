@@ -1,7 +1,7 @@
 // "What happened": the few events that matter, in time order, in plain words, each with its proof.
 // Built only from alerts, files, calls and device matches. Low-ranked alerts never appear here.
 // SPDX-License-Identifier: GPL-2.0-or-later
-import { hostNames, type Proof } from "./analysis.ts";
+import { hostNames, prove, type Proof } from "./analysis.ts";
 import type { Case } from "./case.ts";
 import { clock, mb, type Alert, type Found } from "./detect.ts";
 
@@ -17,25 +17,33 @@ export async function tellStory(c: Case, found: Found & { alerts: Alert[] }): Pr
   const event = (id: string, list: Alert[], title: string, text: string, more: Partial<StoryEvent> = {}) => {
     for (const a of list) used.add(a.id);
     out.push({ id, time: list[0].start, end: list[list.length - 1].end, title, text, severity: list.some((a) => a.severity === "serious") ? "serious" : "notable", items: [...new Set(list.map((a) => a.item))], alerts: list.map((a) => a.id),
-      proofs: list.map((a) => ({ label: a.title, item: a.item, proof: a.proof })), files: [], ...more });
+      proofs: list.filter((a, i) => list.findIndex((b) => b.proof.digest === a.proof.digest) === i).map((a) => ({ label: a.title, item: a.item, proof: a.proof })), files: [], ...more });
   };
+  // Until a person has decided that two devices are the same, the second one is only what it calls itself.
+  const undecided = found.matches.filter((m) => m.confidence !== "low" && m.a.mac && m.b.mac);
+  const calls = (item: string, ip: string, own: string) => (undecided.some((m) => m.b.item === item && m.b.ip === ip && m.b.name) ? `the device calling itself ${own}` : own);
+  const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
   const say = (item: string, ip: string) => name(c.names.item(item)!, ip);
+  const twins = found.alerts.filter((x) => x.detector === "sameconn");
+  /** An address that a shared connection showed to be another item's network. */
+  const outside = (item: string, ip: string) => { const t = twins.map((x) => x.data.shared).find((s) => s.b.item === item && s.b.from === ip && !s.sameAddress); return t ? `${ip}, the outside address of the network in item ${t.a.item},` : say(item, ip); };
   const sameFile = found.alerts.find((a) => a.detector === "samefile" && a.severity === "serious");
   const copies = new Set<string>(sameFile?.data.transfers ?? []);
+
+  const paused = (item: string, ip: string, at: string) => { const p = alerts.find((x) => x.detector === "checkin" && x.item === item && x.who === ip)?.data.pause; return p && BigInt(p.from) <= BigInt(at) && BigInt(p.to) >= BigInt(at) ? ` This falls into the ${p.length} in which the check-ins in item ${item} paused.` : ""; };
 
   // A device that turns up in a second capture.
   for (const m of found.matches.filter((x) => x.confidence === "high" && x.a.mac && x.b.mac && x.a.mac !== x.b.mac)) {
     const first = await c.facts.one<{ t: string; n: number }>(`SELECT min(ts)::VARCHAR t, min(num) n FROM packets WHERE item=${c.names.item(m.b.item)} AND src='${m.b.ip}'`);
     const proof = m.for.flatMap((s) => s.proofs.map((p) => ({ s, p })));
-    const { prove } = await import("./analysis.ts");
     const proofs = [];
     for (const { s, p } of proof.slice(0, 8)) proofs.push({ label: `${s.kind}, item ${p.item}`, item: p.item, proof: await prove(c, p.filter) });
-    out.push({ id: `match-${m.id}`, time: first.t, end: first.t, severity: "serious", title: `${m.a.name || m.a.ip} turns up in a second capture`, items: [m.a.item, m.b.item], alerts: [], files: [], match: m.id, proofs,
-      text: `A device in item ${m.b.item} is very likely the same one as ${m.a.name || m.a.ip} in item ${m.a.item}, although its hardware address is different (${m.b.mac} instead of ${m.a.mac}). What gives it away: ${m.for.slice(0, 4).map((s) => s.kind.replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())).join(", ")}. Confidence: ${m.confidence}.` });
+    out.push({ id: `match-${m.id}`, time: first.t, end: first.t, severity: "serious", title: `A device calling itself ${m.b.name || m.b.ip} turns up in a second capture`, items: [m.a.item, m.b.item], alerts: [], files: [], match: m.id, proofs,
+      text: `A device in item ${m.b.item} is very likely the same one as ${m.a.name || m.a.ip} in item ${m.a.item}, although its hardware address is different (${m.b.mac} instead of ${m.a.mac}). What gives it away: ${m.for.slice(0, 4).map((s) => s.kind.replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())).join(", ")}. Confidence: ${m.confidence}.${paused(m.a.item, m.a.ip, first.t)} Nobody has confirmed yet that they are the same.` });
   }
 
   for (const a of alerts) {
-    if (used.has(a.id) || a.detector === "samefile") continue;
+    if (used.has(a.id) || a.detector === "samefile" || a.detector === "sameconn") continue;
     const near = (test: (b: Alert) => boolean, seconds: number) => alerts.filter((b) => !used.has(b.id) && b.id !== a.id && b.item === a.item && b.who === a.who && within(a.start, b.start, seconds) && test(b));
     if (a.detector === "scan") {
       const login = near((b) => b.detector === "password", 3600 * 2)[0];
@@ -43,7 +51,7 @@ export async function tellStory(c: Case, found: Found & { alerts: Alert[] }): Pr
       const big = taken.sort((x, y) => y.size - x.size)[0];
       event(`story-${a.id}`, login ? [a, login] : [a], login ? `${a.whoName} searches the network and logs in to a file server` : a.title,
         `${a.sentence}${login ? ` At ${clock(login.start).slice(11)} it logged in to ${login.data.host} as ${login.data.user}, with a password anyone could read.` : ""}${big ? ` It then copied ${big.name} (${mb(big.size)}).` : ""}`, { files: taken.map((f) => f.id) });
-      if (big) { const { prove } = await import("./analysis.ts"); out[out.length - 1].proofs.push({ label: `Copy of ${big.name}`, item: big.item, proof: await prove(c, big.filter) }); }
+      if (big) { out[out.length - 1].proofs.push({ label: `Copy of ${big.name}`, item: big.item, proof: await prove(c, big.filter) }); }
       continue;
     }
     if (a.detector === "upload" || a.detector === "dns") {
@@ -55,23 +63,35 @@ export async function tellStory(c: Case, found: Found & { alerts: Alert[] }): Pr
         if (form) {
           const login = alerts.find((b) => b.detector === "password" && b.item === up.item && b.who === up.who && Math.abs(Number(BigInt(b.start) - BigInt(form.start))) < 3600e9);
           const f = found.files.find((x) => x.id === form.data.file)!;
-          event(`story-${up.id}`, [login, up, form].filter((x) => x !== undefined), `${up.whoName} sends ${f.name} through ${f.host}`,
-            `${login ? `Someone at ${up.whoName} logged in to ${login.data.host} as ${login.data.user}. ` : ""}The file ${f.name} (${mb(f.size)}) then went out through ${f.host}.${copies.has(f.id) ? ` Its hash is the same as that of the file seen earlier in this case.` : ""}`, { files: [f.id] });
+          event(`story-${up.id}`, [login, up, form].filter((x) => x !== undefined), `${upper(calls(up.item, up.who, up.whoName))} sends ${f.name} through ${f.host}`,
+            `${login ? `Someone at ${calls(up.item, up.who, up.whoName)} logged in to ${login.data.host} as ${login.data.user}. ` : ""}The file ${f.name} (${mb(f.size)}) then went out through ${f.host}.${copies.has(f.id) ? ` Its SHA-256 hash, ${f.sha256.slice(0, 16)}..., is the same as that of the file seen earlier in this case.` : ""}`, { files: [f.id], ...(copies.has(f.id) ? { severity: "serious" as const } : {}) });
           continue;
         }
         const recovered = found.files.filter((f) => f.item === up.item && f.from === up.who && f.to === up.other);
         const passed = recovered.find((f) => found.files.some((g) => g.sha256 === f.sha256 && g.item === f.item && g.to === f.from && BigInt(g.ts) < BigInt(f.ts)));
         if (passed) {
           const g = found.files.find((x) => x.sha256 === passed.sha256 && x.item === passed.item && x.to === passed.from)!;
-          event(`story-${up.id}`, [up], `${up.whoName} passes the file on to ${up.otherName}`, `The server ${up.whoName} had received ${passed.name} (${mb(passed.size)}) from ${say(g.item, g.from)} at ${clock(g.ts).slice(11)}. At ${clock(up.start).slice(11)} it sent the same file, byte for byte, to ${up.otherName}.${passed.via === "http" ? " The keys delivered with this item made the file readable." : ""}`, { files: [g.id, passed.id] });
-          const { prove } = await import("./analysis.ts");
+          event(`story-${up.id}`, [up], `${up.whoName} passes the file on to ${up.otherName}`, `The server ${up.whoName} had received ${passed.name} (${mb(passed.size)}) from ${outside(g.item, g.from)} at ${clock(g.ts).slice(11)}. At ${clock(up.start).slice(11)} it sent the same file, byte for byte, to ${up.otherName}.${passed.via === "http" ? " The keys delivered with this item made the file readable." : ""}`, { files: [g.id, passed.id] });
           out[out.length - 1].proofs.unshift({ label: `Receives ${g.name}`, item: g.item, proof: await prove(c, g.filter) });
           continue;
         }
       }
       const list = [up, dns].filter((x) => x !== undefined).sort((x, y) => (BigInt(x.start) < BigInt(y.start) ? -1 : 1));
-      event(`story-${(up ?? dns)!.id}`, list, up ? up.title : dns!.title, `${up?.sentence ?? ""}${up && dns ? ` Around the same time it sent data out hidden in ${dns.data.names} DNS lookups under ${dns.data.zone}.` : ""}${!up ? dns!.sentence : ""}`);
-      if (up) out[out.length - 1].time = up.start;
+      event(`story-${(up ?? dns)!.id}`, list, up ? up.title : dns!.title, `${up?.sentence ?? ""}${up && dns ? ` Around the same time it made ${dns.data.names} DNS lookups under ${dns.data.zone} that look like data carried out in numbered pieces.` : ""}${!up ? dns!.sentence : ""}`);
+      const e = out[out.length - 1];
+      if (up) {
+        e.time = up.start;
+        if (up.who && calls(up.item, up.who, "") !== "") e.title = upper(e.title.replace(up.whoName, calls(up.item, up.who, up.whoName)));
+        // The other end of the same connection, recorded elsewhere, can show what was in it.
+        const twin = twins.find((x) => x.item === up.item && x.who === up.who && x.other === up.other);
+        if (twin) {
+          const s = twin.data.shared, f = found.files.find((x) => x.item === s.b.item && x.conv === s.b.conv && x.size > 100_000);
+          used.add(twin.id); e.alerts.push(twin.id); e.items.push(s.b.item);
+          e.proofs.push({ label: twin.title, item: s.a.item, proof: twin.proof });
+          e.text += ` Item ${s.b.item} recorded the same connection at the other end: exactly the same number of bytes, ${Math.abs(s.apartMs).toFixed(0)} ms apart.${f ? ` There it can be read. It carried ${f.name}, with the SHA-256 hash ${f.sha256.slice(0, 16)}...` : ""}`;
+          if (f) { e.files.push(f.id); e.proofs.push({ label: `${f.name} in item ${f.item}`, item: f.item, proof: await prove(c, f.filter) }); }
+        }
+      }
       continue;
     }
     if (a.detector === "formfile" || a.detector === "password") {
@@ -84,7 +104,7 @@ export async function tellStory(c: Case, found: Found & { alerts: Alert[] }): Pr
       const e = out.find((x) => x.match && x.items.includes(a.item));
       if (e) { used.add(a.id); e.alerts.push(a.id); e.proofs.push({ label: a.title, item: a.item, proof: a.proof }); e.text += ` It keeps checking in with ${a.otherName} from there.`; continue; }
     }
-    event(`story-${a.id}`, [a], a.title, a.sentence, { call: a.data.call, files: a.data.file ? [a.data.file] : [] });
+    event(`story-${a.id}`, [a], calls(a.item, a.who, "") ? upper(a.title.replace(a.whoName, calls(a.item, a.who, a.whoName))) : a.title, a.sentence, { call: a.data.call, files: a.data.file ? [a.data.file] : [] });
   }
   return out.sort((x, y) => (BigInt(x.time) < BigInt(y.time) ? -1 : 1));
 }

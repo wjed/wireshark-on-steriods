@@ -20,7 +20,7 @@ C2S, S2C = 0, 1
 
 
 def ns(seconds):
-    return int(round(seconds * 1e9))
+    return round(seconds * 1e9)
 
 
 def mac(text):
@@ -154,7 +154,7 @@ class Host:
         return Host(ip or self.ip, hw or self.mac, self.name, ttl or self.ttl)
 
 
-def tcp_session(rng, t0_ns, script, rtt=0.03, rate=4e6, mss=1460, close=True):
+def tcp_session(rng, t0_ns, script, rtt=0.03, rate=4e6, mss=1460, close=True, loss=0.0):
     """Turn [(direction, bytes, delay seconds)] into timed TCP segments."""
     seq = [rng.getrandbits(32), rng.getrandbits(32)]
     out = []
@@ -181,6 +181,8 @@ def tcp_session(rng, t0_ns, script, rtt=0.03, rate=4e6, mss=1460, close=True):
             chunk = data[start:start + mss]
             final = start + mss >= size
             put(clock, way, ACK | (PSH if final else 0), chunk)
+            if loss and rng.random() < loss:        # lost further on, so the sender sends it again
+                out.append((base + ns(clock + rtt * 0.3 + 0.2), way, ACK | (PSH if final else 0), seq[way], seq[1 - way], chunk))
             seq[way] += len(chunk)
             count += 1
             if count % 2 == 0 or final:
@@ -216,10 +218,10 @@ class Tls:
 
     PROFILES = {
         # name: (TLS 1.2 ciphers, ALPN, curve). Different sets give different fingerprints.
-        "browser-a": ("ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
-                      "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384", ["h2", "http/1.1"]),
-        "browser-b": ("ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:"
-                      "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256", ["h2", "http/1.1"]),
+        "browser-a": (("ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
+                      "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384"), ["h2", "http/1.1"]),
+        "browser-b": (("ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:"
+                      "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256"), ["h2", "http/1.1"]),
         "service": ("ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-GCM-SHA384:DHE-RSA-AES256-GCM-SHA384", None),
         "agent-1": ("ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES128-CCM8:ECDHE-ECDSA-AES128-GCM-SHA256", None),
         "agent-2": ("ECDHE-ECDSA-AES256-CCM:ECDHE-ECDSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256", ["http/1.1"]),

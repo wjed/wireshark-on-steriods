@@ -1,7 +1,7 @@
 // Pieces the screens share.
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { href, num, send, useShared } from "./api.ts";
+import { href, pk, send, useShared } from "./api.ts";
 
 /** One color per evidence item, always with the letter, and always the same one. */
 export function itemColor(boot: any, letter: string) { return boot.brand.charts[(letter.charCodeAt(0) - 65) % boot.brand.charts.length]; }
@@ -15,7 +15,7 @@ export function Source({ filter, children, packet }: { filter: string; children:
   return <a className="src" href={href(caseId, "explore", { filter, packet })} title={`Show the packets: ${filter}`} onClick={(e) => e.stopPropagation()}>{children}</a>;
 }
 export function ProofLinks({ proofs }: { proofs: { label: string; item?: string; proof: any }[] }) {
-  return <div className="proofs">{proofs.map((p, i) => <span key={i}><Source filter={p.proof.filter} packet={p.proof.first ? `${p.proof.first.item}-${p.proof.first.num}` : undefined}>{p.label}: {num(p.proof.count)} packets</Source></span>)}</div>;
+  return <div className="proofs">{proofs.map((p, i) => <span key={i}><Source filter={p.proof.filter} packet={p.proof.first ? `${p.proof.first.item}-${p.proof.first.num}` : undefined}>{p.label}: {pk(p.proof.count)}</Source></span>)}</div>;
 }
 export function Panel({ title, right, children, body = true }: { title: ReactNode; right?: ReactNode; children: ReactNode; body?: boolean }) { return <section className="panel"><header><h2>{title}</h2>{right}</header>{body ? <div className="body">{children}</div> : children}</section>; }
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {

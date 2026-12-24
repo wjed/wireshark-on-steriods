@@ -36,7 +36,7 @@ export const tool = (name: string) => path.join(ENGINE, name + ext);
 export const PROFILE = path.join(DATA, "engine-profile");
 export function engineEnv(): NodeJS.ProcessEnv {
   fs.mkdirSync(PROFILE, { recursive: true });
-  return { ...process.env, WIRESHARK_CONFIG_DIR: PROFILE, WIRESHARK_PLUGIN_DIR: PROFILE, TZ: "UTC" };
+  return { ...process.env, WIRESHARK_CONFIG_DIR: PROFILE, TZ: "UTC" };
 }
 
 export interface Brand {
@@ -45,5 +45,5 @@ export interface Brand {
 }
 export const brand: Brand = JSON.parse(fs.readFileSync(path.join(ROOT, "brand", "brand.json"), "utf8"));
 export interface Rule { label: string; mayReadContent: boolean; maxDays: number | null; onlyCoveredDevices: boolean; basis: string }
-export const rules: { note: string; rules: Record<string, Rule>; outsideTheDates: string; otherPeople: string; addressingKeeps: string[]; addressingDrops: string[]; whoMayDecideOnSealed: string; whoMayOpenHidden: string[] } =
+export const rules: { note: string; rules: Record<string, Rule>; outsideTheDates: string; otherPeople: string; addressingKeeps: string[]; addressingDrops: string[]; whoMayDecideOnSealed: string; whoMayOpenHidden: string; whoMayAskToOpenHidden: string[] } =
   JSON.parse(fs.readFileSync(path.join(ROOT, "policy", "authority-rules.json"), "utf8"));

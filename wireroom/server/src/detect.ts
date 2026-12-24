@@ -5,11 +5,12 @@ import crypto from "node:crypto";
 import { convFilter, hostNames, isPrivate, prove, type AccountFact, type CallFact, type FileFact, type Proof } from "./analysis.ts";
 import { spell, type Case } from "./case.ts";
 import { quote } from "./facts.ts";
+import { clockCheck, type Links } from "./links.ts";
 import type { Match } from "./match.ts";
 
 export const LIMITS = {
   checkinConnections: 12, checkinRegular: 0.7, checkinSpread: 0.15, checkinMin: 20, checkinMax: 21600, manyDevices: 5,
-  uploadBytes: 5_000_000, uploadTimes: 10, repeatDays: 3, repeatSpread: 0.25,
+  uploadBytes: 5_000_000, uploadTimes: 10, baselineDays: 3, repeatDays: 3, repeatSpread: 0.25,
   dnsNames: 50, dnsLength: 30, dnsRandom: 3.3,
   scanTargets: 100, scanFailed: 0.7, scanPause: 1800,
   sameFileBytes: 100_000, nearSeconds: 60, afterDownload: 3600,
@@ -21,16 +22,16 @@ export interface Alert {
   id: string; detector: string; severity: Severity; rank: number; title: string; sentence: string; limit: string; innocent: string; why: string[];
   item: string; who: string; whoName: string; other: string; otherName: string; start: string; end: string; facts: Fact[]; proof: Proof; data: Record<string, any>;
 }
-export interface Found { files: FileFact[]; calls: CallFact[]; accounts: AccountFact[]; matches: Match[] }
+export interface Found { files: FileFact[]; calls: CallFact[]; accounts: AccountFact[]; matches: Match[]; links: Links }
 
 export const DETECTORS: Record<string, string> = {
   checkin: "Regular check-ins", upload: "Unusual upload", dns: "Data hidden in DNS", scan: "Port scan", password: "Password in the clear", program: "Program download",
-  samefile: "Same file again", call: "Phone call", newserver: "Server never seen before", near: "Contact at the same moment", formfile: "File sent by web form",
+  samefile: "Same file again", call: "Phone call", newserver: "Server never seen before", near: "Contact at the same moment", sameconn: "One connection, two captures", formfile: "File sent by web form",
 };
 const BASE: Record<Severity, number> = { serious: 100, notable: 50, low: 10 };
 export const mb = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)} MB` : n >= 1e3 ? `${(n / 1e3).toFixed(0)} KB` : `${n} bytes`);
 export const count = (n: number) => n.toLocaleString("en-US");
-const plural = (n: number, w: string) => `${count(n)} ${w}${n === 1 ? "" : "s"}`;
+export const plural = (n: number, w: string) => `${count(n)} ${w}${n === 1 ? "" : /(s|sh|ch|x)$/.test(w) ? "es" : "s"}`;
 export const clock = (ns: string) => new Date(Number(BigInt(ns) / 1_000_000n)).toISOString().slice(0, 16).replace("T", " ");
 
 export async function detect(c: Case, found: Found): Promise<Alert[]> {
@@ -59,19 +60,22 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
     // Say "5 minutes" for 299 seconds if the gaps vary by more than that anyway. The exact value is in the facts.
     const every = spell(minutes && Math.abs(gap - minutes) <= give / 2 ? minutes : gap);
     for (const x of common ? [r] : g) {
+      // Say where it stopped. A pause is part of the finding: the machine was off, or somewhere else.
+      const pauses = common ? [] : await f.rows<{ a: string; b: string }>(`SELECT p::VARCHAR a, t0::VARCHAR b FROM (SELECT t0, lag(t0) OVER (ORDER BY t0) p FROM convs WHERE item=${x.item} AND a=${quote(x.a)} AND b=${quote(x.b)} AND bport=${x.bport}) WHERE t0 - p > ${Math.round(r.med * 3)} ORDER BY t0 - p DESC`);
+      const longest = pauses[0], length = longest ? spell(Math.round(Number(BigInt(longest.b) - BigInt(longest.a)) / 60e9) * 60) : "", pause = longest ? ` It paused ${pauses.length === 1 ? "once" : `${pauses.length} times`}, ${pauses.length === 1 ? "for" : "at most for"} ${length}, from ${clock(longest.a)} to ${clock(longest.b)}.` : "";
       const who = common ? "" : x.a;
       const conns = common ? g.reduce((s, y) => s + y.n, 0) : x.n;
       await add({
         detector: "checkin", severity: common ? "low" : "serious", extra: common ? 0 : Math.min(30, x.n / 50), item: letter, who, other: r.b, start: x.t0, end: x.t1,
         title: common ? `${g.length} machines check in with ${name(r.item, r.b)}` : `${name(r.item, x.a)} checks in with ${name(r.item, r.b)} every ${every}`,
         sentence: common ? `${g.length} machines each contact ${label(r.item, r.b)} about every ${every}, ${count(conns)} times in all.`
-          : `${label(r.item, x.a)} contacted ${label(r.item, r.b)} ${count(x.n)} times, every ${every}, give or take ${plural(give, "second")}.`,
+          : `${label(r.item, x.a)} contacted ${label(r.item, r.b)} ${count(x.n)} times, every ${every}, give or take ${plural(give, "second")}.${pause}`,
         limit: `At least ${L.checkinConnections} connections, with ${L.checkinRegular * 100}% of the gaps within ${L.checkinSpread * 100}% of the usual gap.`,
         innocent: "Software updaters, mail programs and monitoring tools also call home on a timer.",
         why: common ? [`${others} machines contact this server in the same way, which fits ordinary software rather than one infected machine.`] : [others === 1 ? "No other machine in this capture contacts this server." : `Only ${others} machines in this capture contact this server.`],
-        facts: [{ label: "Connections", value: count(conns) }, { label: "Usual gap", value: `${gap} seconds` }, { label: "Regular gaps", value: `${Math.round(x.regular * 100)}%` }, { label: "Machines contacting this server", value: count(others), filter: `wr.item == "${letter}" && ip.dst == ${r.b}` }],
+        facts: [{ label: "Connections", value: count(conns) }, { label: "Usual gap", value: `${gap} seconds` }, { label: "Gaps close to the usual one", value: `${(Math.floor(x.regular * 1000) / 10).toFixed(1)}%` }, ...(longest ? [{ label: "Longest pause", value: `${length}, ${clock(longest.a)} to ${clock(longest.b)}` }] : []), { label: "Machines contacting this server", value: count(others), filter: `wr.item == "${letter}" && ip.dst == ${r.b}` }],
         filter: `wr.item == "${letter}"${who ? ` && ip.addr == ${who}` : ""} && ip.addr == ${r.b} && tcp.port == ${r.bport}`.replace("tcp.port", (await f.one<{ p: string }>(`SELECT any_value(proto) p FROM convs WHERE item=${r.item} AND b=${quote(r.b)} AND bport=${r.bport}`)).p + ".port"),
-        data: { gap: r.med / 1e9, give, n: conns, machines: g.length, server: r.b, port: r.bport },
+        data: { print: common ? null : (await f.one<{ j: string | null }>(`SELECT any_value(ja4) j FROM convs WHERE item=${x.item} AND a=${quote(x.a)} AND b=${quote(x.b)} AND ja4 IS NOT NULL`)).j, pause: longest ? { from: longest.a, to: longest.b, length } : null, gap: r.med / 1e9, give, n: conns, machines: g.length, server: r.b, port: r.bport },
       });
     }
   }
@@ -90,21 +94,26 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
     const elsewhere = new Map<number, number>();
     for (const x of list) if (x !== d) elsewhere.set(x.day, (elsewhere.get(x.day) ?? 0) + x.o);
     const other = [...elsewhere.entries()].filter(([day]) => day !== d.day).map(([, v]) => v).sort((a, b) => a - b);
-    const typical = other.length ? other[other.length >> 1] : elsewhere.get(d.day) ?? 0;
-    const times = d.o / Math.max(typical, 100_000);
+    const based = other.length >= L.baselineDays, rest = [...elsewhere.values()].reduce((s, v) => s + v, 0);
+    // With too few other days there is no habit to compare with. Then only the size speaks, and the alert says so.
+    const typical = based ? other[other.length >> 1] : 0;
+    const times = d.o / Math.max(based ? typical : rest, 100_000);
     if (!routine && times < L.uploadTimes) continue;
     const key = `${d.item}/${d.a}/${d.b}`, letter = c.letterOf(d.item);
     if (routine) { if (repeats.has(key)) continue; repeats.add(key); }
+    same.sort((x, y) => x.day - y.day);
     const span = routine ? { t0: same[0].t0, t1: same[same.length - 1].t1 } : d;
+    const prints = routine ? null : await f.one<{ j: string | null; users: number }>(`WITH j AS (SELECT any_value(ja4) j FROM convs WHERE item=${d.item} AND a=${quote(d.a)} AND b=${quote(d.b)} AND ja4 IS NOT NULL) SELECT j.j, (SELECT count(DISTINCT a)::INTEGER FROM convs WHERE item=${d.item} AND ja4=j.j) users FROM j`);
+    const caller = prints?.j ? out.find((x) => x.detector === "checkin" && x.item === letter && x.who === d.a && x.data.print === prints.j) : undefined;
     await add({
-      detector: "upload", severity: routine ? "low" : "serious", extra: Math.min(40, d.o / 2e6), item: letter, who: d.a, other: d.b, start: routine ? same.map((x) => x.t0).sort()[0] : d.t0, end: span.t1,
-      title: routine ? `${name(d.item, d.a)} sends about ${mb(mean)} to ${name(d.item, d.b)} each night or day` : `${name(d.item, d.a)} sent ${mb(d.o)} to ${name(d.item, d.b)}`,
+      detector: "upload", severity: routine ? "low" : based ? "serious" : "notable", extra: Math.min(40, d.o / 2e6), item: letter, who: d.a, other: d.b, start: routine ? same.map((x) => x.t0).sort()[0] : d.t0, end: span.t1,
+      title: routine ? `${name(d.item, d.a)} sends about ${mb(mean)} to ${name(d.item, d.b)} every day` : `${name(d.item, d.a)} sent ${mb(d.o)} to ${name(d.item, d.b)}`,
       sentence: routine ? `${label(d.item, d.a)} sent about ${mb(mean)} to ${label(d.item, d.b)} on ${same.length} days, nearly the same amount each time.`
-        : `${label(d.item, d.a)} sent ${mb(d.o)} to ${label(d.item, d.b)}. ${typical >= 10_000 ? `That is ${times >= 100 ? "more than 100" : Math.floor(times)} times what it usually sends outside in a day (${mb(typical)}).` : "It sent almost nothing else outside."}`,
-      limit: `At least ${mb(L.uploadBytes)} to one outside address in a day, and ${L.uploadTimes} times the sender's usual day.`,
+        : `${label(d.item, d.a)} sent ${mb(d.o)} to ${label(d.item, d.b)}. ${!based ? `This capture covers too few days to know what is usual for it. Everything else it sent outside in this capture was ${mb(rest)}.` : typical >= 10_000 ? `That is ${times >= 100 ? "more than 100" : Math.floor(times)} times what it usually sends outside in a day (${mb(typical)}).` : "On other days it sent almost nothing outside."}`,
+      limit: routine ? `At least ${mb(L.uploadBytes)} to one outside address on ${L.repeatDays} days or more, within ${L.repeatSpread * 100}% of the same size.` : `At least ${mb(L.uploadBytes)} to one outside address in a day, and ${L.uploadTimes} times ${based ? "the sender's usual day" : "everything else it sent"}. A usual day needs ${L.baselineDays} other days of traffic.`,
       innocent: "Backups, cloud storage and sending large files for work look like this too.",
-      why: routine ? [`It repeats on ${same.length} days with nearly the same size (within ${Math.max(1, Math.round(spread * 100))}%), which fits a scheduled backup.`] : [same.length === 1 ? "It happened once." : `It happened on ${same.length} days.`, "The amount is far outside this sender's own habits."],
-      facts: [{ label: "Sent", value: `${count(d.o)} bytes` }, { label: "Received", value: `${count(d.i)} bytes` }, { label: "Usual day", value: mb(typical) }, { label: "Connections", value: count(d.n) }],
+      why: routine ? [`It repeats on ${same.length} days with nearly the same size (within ${Math.max(1, Math.round(spread * 100))}%), which fits a scheduled backup.`] : [same.length === 1 ? "It happened once." : `It happened on ${same.length} days.`, based ? "The amount is far outside this sender's own habits." : "There is no usual day to compare with, so this ranks lower.", ...(caller ? [`The program that sent it has the same TLS fingerprint (${prints!.j}) as the one that checks in with ${caller.otherName}${prints!.users === 1 ? ", and no other machine in this capture has it" : ""}.`] : [])],
+      facts: [{ label: "Sent", value: `${count(d.o)} bytes` }, { label: "Received", value: `${count(d.i)} bytes` }, ...(routine ? [] : [{ label: "Usual day", value: based ? (typical < 1000 ? "under 1 KB" : mb(typical)) : "not known" }]), { label: "Connections", value: count(d.n) }],
       filter: routine ? `wr.item == "${letter}" && ip.addr == ${d.a} && ip.addr == ${d.b}` : `wr.item == "${letter}" && ip.addr == ${d.a} && ip.addr == ${d.b} && frame.number >= ${d.first_num} && frame.number <= ${d.last_num}`,
       data: { bytes: d.o, typical, times, routine },
     });
@@ -112,28 +121,33 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
 
   // Data hidden in DNS -------------------------------------------------------------------------
   const zones = await f.rows(`WITH q AS (SELECT item, src, dst, num, ts, dns_qry_name n, regexp_extract(dns_qry_name, '([^.]+\\.[^.]+)$', 1) zone FROM packets WHERE dns_flags_response=0 AND dns_qry_name IS NOT NULL AND flag=0)
-    SELECT item, src, zone, count(*)::INTEGER q, count(DISTINCT n)::INTEGER names, avg(length(n)-length(zone)-1)::DOUBLE len, min(ts)::VARCHAR t0, max(ts)::VARCHAR t1, list(DISTINCT n)[1:400] sample, sum(length(n)-length(zone)-1)::BIGINT chars, any_value(dst) dst
+    SELECT item, src, zone, count(*)::INTEGER q, count(DISTINCT n)::INTEGER names, avg(length(n)-length(zone)-1)::DOUBLE len, min(ts)::VARCHAR t0, max(ts)::VARCHAR t1, list(DISTINCT n)[1:400] sample, any_value(dst) dst
     FROM q WHERE length(n) > length(zone)+1 GROUP BY 1,2,3 HAVING names >= ${L.dnsNames} AND len >= ${L.dnsLength}`);
   for (const z of zones) {
-    const random = entropy((z.sample as string[]).map((n) => n.slice(0, -z.zone.length - 1).replace(/\./g, "")));
+    // The longest part of each name is what could carry data. The other parts may count the pieces.
+    const labels = (z.sample as string[]).map((n) => n.slice(0, -z.zone.length - 1).split(".")), data = labels.map((p) => p.reduce((x, y) => (y.length > x.length ? y : x), ""));
+    const random = entropy(data), long = Math.round(data.reduce((s, x) => s + x.length, 0) / data.length);
     if (random < L.dnsRandom) continue;
+    const inOrder = await f.rows<{ n: string }>(`SELECT dns_qry_name n FROM packets WHERE item=${z.item} AND src=${quote(z.src)} AND dns_flags_response=0 AND ends_with(dns_qry_name, ${quote("." + z.zone)}) ORDER BY num LIMIT 400`);
+    const counters = inOrder.map((x) => x.n.slice(0, -z.zone.length - 1).split(".").filter((p) => p.length <= 8 && /^[0-9a-f]+$/i.test(p)).pop()).filter((x) => x !== undefined).map((x) => parseInt(x, 16));
+    const counting = counters.length > 20 && counters.filter((v, i) => i && v === counters[i - 1] + 1).length > counters.length * 0.9;
     // A resolver repeats its clients' questions. The client is the one to look at.
     const relayed = await f.one<{ n: number }>(`SELECT count(DISTINCT dns_qry_name)::INTEGER n FROM packets WHERE item=${z.item} AND dst=${quote(z.src)} AND dns_flags_response=0 AND ends_with(dns_qry_name, ${quote("." + z.zone)})`);
     if (relayed.n >= z.names * 0.8) continue;
-    const letter = c.letterOf(z.item), hidden = Math.round(z.chars * 5 / 8);
+    const letter = c.letterOf(z.item), hidden = Math.round(z.names * long * Math.min(random, 5) / 8);
     await add({
-      detector: "dns", severity: "serious", extra: Math.min(30, z.names / 20), item: letter, who: z.src, other: "", start: z.t0, end: z.t1, title: `${name(z.item, z.src)} hides data in lookups under ${z.zone}`,
-      sentence: `${label(z.item, z.src)} looked up ${count(z.names)} different names under ${z.zone}, each about ${Math.round(z.len)} random-looking characters long. That is room for about ${mb(hidden)} of data.`,
+      detector: "dns", severity: "serious", extra: Math.min(30, z.names / 20), item: letter, who: z.src, other: "", start: z.t0, end: z.t1, title: `${name(z.item, z.src)} makes lookups under ${z.zone} that look like hidden data`,
+      sentence: `${label(z.item, z.src)} looked up ${count(z.names)} different names under ${z.zone}, each with about ${long} random-looking characters. ${counting ? "Another part of the names counts up by one each time, the way numbered pieces of a file would. " : ""}Together they have room for about ${mb(hidden)} of data.`,
       limit: `At least ${L.dnsNames} different names under one domain, averaging ${L.dnsLength} characters or more, with letters as mixed as random text.`,
       innocent: "Some antivirus, tracking and content delivery services also use long generated names.",
-      why: ["Names that are never repeated and look random are not made for people.", "The names are long enough to carry data out."],
-      facts: [{ label: "Lookups", value: count(z.q) }, { label: "Different names", value: count(z.names) }, { label: "Average length", value: `${Math.round(z.len)} characters` }, { label: "Mix of characters", value: `${random.toFixed(1)} bits each` }],
+      why: ["Names that are never repeated and look random are not made for people.", "The names are long enough to carry data out.", ...(counting ? ["The counter is the strongest sign: ordinary services have no reason to number their lookups in a row."] : []), "What the names contain was not decoded, so this shows room for data, not the data."],
+      facts: [{ label: "Lookups", value: count(z.q) }, { label: "Different names", value: count(z.names) }, { label: "Random part", value: `about ${long} characters` }, { label: "Mix of characters", value: `${random.toFixed(1)} bits each (words have about 3)` }, { label: "Numbered in a row", value: counting ? "yes" : "no" }],
       filter: `wr.item == "${letter}" && ip.addr == ${z.src} && dns.qry.name contains ".${z.zone}"`, data: { zone: z.zone, names: z.names, hidden },
     });
   }
 
   // Port scans ---------------------------------------------------------------------------------
-  const scans = await f.rows(`WITH t AS (SELECT item, a, b, bport, t0, t1, first_num, last_num, COALESCE(answered,false) ok, t0 - lag(t0) OVER (PARTITION BY item,a ORDER BY t0) gap FROM convs WHERE proto='tcp' AND flag<2 AND out_bytes=0 AND packets<=4),
+  const scans = await f.rows(`WITH t AS (SELECT item, a, b, bport, t0, t1, first_num, last_num, COALESCE(answered,false) ok, t0 - lag(t0) OVER (PARTITION BY item,a ORDER BY t0) gap FROM convs WHERE proto='tcp' AND flag<2 AND out_bytes=0 AND packets<=6),
       s AS (SELECT *, sum(CASE WHEN gap > ${L.scanPause}e9 THEN 1 ELSE 0 END) OVER (PARTITION BY item,a ORDER BY t0) run FROM t)
     SELECT item, a, run, count(DISTINCT b || ':' || bport)::INTEGER targets, count(DISTINCT b)::INTEGER machines, count(DISTINCT bport)::INTEGER ports, (count(*) FILTER (NOT ok) / count(*))::DOUBLE failed, count(DISTINCT b) FILTER (ok)::INTEGER open, min(t0)::VARCHAR t0, max(t1)::VARCHAR t1,
       min(first_num) first_num, max(last_num) last_num, (min(t0)//60000000000 % 1440)::INTEGER AS minute FROM s GROUP BY 1,2,3 HAVING targets >= ${L.scanTargets} AND failed >= ${L.scanFailed} ORDER BY min(t0)`);
@@ -146,13 +160,13 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
       const letter = c.letterOf(s.item);
       await add({
         detector: "scan", severity: routine ? "low" : "serious", extra: Math.min(25, s.targets / 100), item: letter, who: s.a, other: "", start: s.t0, end: routine ? runs[runs.length - 1].t1 : s.t1,
-        title: routine ? `${name(s.item, s.a)} scans the network at the same time every day` : `${name(s.item, s.a)} scanned ${plural(s.machines, "address")}`.replace("addresss", "addresses"),
-        sentence: routine ? `${label(s.item, s.a)} tried ${count(s.targets)} doors on ${count(s.machines)} machines, on ${runs.length} days, always around ${String(Math.floor(s.minute / 60)).padStart(2, "0")}:${String(s.minute % 60).padStart(2, "0")} UTC.`
-          : `${label(s.item, s.a)} knocked on ${count(s.targets)} doors: ${plural(s.ports, "port")} on ${count(s.machines)} addresses in ${spell(Number(BigInt(s.t1) - BigInt(s.t0)) / 1e9)}. ${s.open ? `Doors opened on ${plural(s.open, "machine")}.` : "None opened."}`,
+        title: routine ? `${name(s.item, s.a)} scans ports at the same time every day` : `${name(s.item, s.a)} scanned ${plural(s.machines, "address")}`,
+        sentence: routine ? `${label(s.item, s.a)} tried ${count(s.targets)} combinations of address and port on ${count(s.machines)} machines, on ${runs.length} days, always around ${String(Math.floor(s.minute / 60)).padStart(2, "0")}:${String(s.minute % 60).padStart(2, "0")} UTC.`
+          : `${label(s.item, s.a)} tried ${count(s.targets)} combinations of address and port in a TCP SYN scan: ${plural(s.ports, "port")} on ${count(s.machines)} addresses in ${spell(Number(BigInt(s.t1) - BigInt(s.t0)) / 1e9)}. ${s.open ? `Open ports answered on ${plural(s.open, "machine")}.` : "No open port answered."}`,
         limit: `At least ${L.scanTargets} different address and port combinations without a pause of ${L.scanPause / 60} minutes, with ${L.scanFailed * 100}% unanswered or refused.`,
         innocent: "IT teams scan their own networks to find weak spots, usually on a schedule and from one known machine.",
         why: routine ? [`It ran on ${runs.length} days at the same time, which fits a scheduled scan by an IT team.`] : ["It is not part of a daily routine."],
-        facts: [{ label: "Doors tried", value: count(s.targets) }, { label: "Addresses", value: count(s.machines) }, { label: "Ports", value: count(s.ports) }, { label: "Not opened", value: `${(Math.floor(s.failed * 1000) / 10).toFixed(1)}%` }, { label: "Machines that answered", value: count(s.open) }],
+        facts: [{ label: "Combinations tried", value: count(s.targets) }, { label: "Addresses", value: count(s.machines) }, { label: "Ports", value: count(s.ports) }, { label: "Closed or silent", value: `${(Math.floor(s.failed * 1000) / 10).toFixed(1)}%` }, { label: "Machines with an open port", value: count(s.open) }],
         filter: `wr.item == "${letter}" && ip.addr == ${s.a} && tcp.len == 0${routine ? "" : ` && frame.number >= ${s.first_num} && frame.number <= ${s.last_num}`}`, data: { targets: s.targets, machines: s.machines, ports: s.ports, routine },
       });
     }
@@ -208,7 +222,7 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
   // Phone calls ----------------------------------------------------------------------------------
   for (const x of found.calls) {
     const item = c.names.item(x.item)!;
-    await add({ detector: "call", severity: "notable", extra: 5, item: x.item, who: x.caller, other: "", start: x.ts, end: x.ts, title: `Phone call from ${x.from} to ${x.to}`,
+    await add({ detector: "call", severity: "notable", extra: 5, item: x.item, who: x.caller, other: "", start: x.ts, end: x.end, title: `Phone call from ${x.from} to ${x.to}`,
       sentence: `${label(item, x.caller)} called ${x.to} from the number ${x.from}. ${x.answered ? `The call lasted ${spell(Math.round(x.seconds))}${x.audio ? " and can be played" : ""}.` : "Nobody answered."}`,
       limit: "Any internet phone call whose setup can be read.", innocent: "Internet calls are ordinary.", why: [], facts: [{ label: "Length", value: spell(Math.round(x.seconds)) }, { label: "Audio directions", value: `${x.streams}` }], filter: x.filter, data: { call: x.id } });
   }
@@ -222,13 +236,26 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
       const mirrored = r.out_bytes > u.data.bytes * 0.95 && r.out_bytes < u.data.bytes * 1.05;
       const local = await f.one(`SELECT local FROM hosts WHERE item=${r.item} AND ip=${quote(r.a)}`);
       if (mirrored || !local?.local) continue;
-      const gap = Number(BigInt(r.t0) - BigInt(u.start)) / 1e9;
+      const gap = Number(BigInt(r.t0) - BigInt(u.start)) / 1e9, contacts = await f.one<{ n: number; before: number }>(`SELECT count(*)::INTEGER n, count(*) FILTER (t0 < ${u.start})::INTEGER AS before FROM convs WHERE item=${r.item} AND a=${quote(r.a)} AND b=${quote(r.b)}`), check = clockCheck(found.links, u.item, letter);
       await add({ detector: "near", severity: "notable", extra: 30, item: letter, who: r.a, other: r.b, start: r.t0, end: r.t1, title: `${name(r.item, r.a)} contacted the same server ${Math.abs(gap).toFixed(1)} seconds ${gap >= 0 ? "after" : "before"} the upload began`,
-        sentence: `${label(r.item, r.a)} in item ${letter} connected to ${r.b} ${Math.abs(gap).toFixed(1)} seconds ${gap >= 0 ? "after" : "before"} ${u.whoName} began to upload to it in item ${u.item}.`, limit: `A connection to the same server from another capture, within ${L.nearSeconds} seconds of an unusual upload.`,
-        innocent: "Many people use popular servers at the same time. Check how often this address contacts it otherwise.", why: ["Two captures from different places meet at one server within a minute."],
-        facts: [{ label: "Time apart", value: `${Math.abs(gap).toFixed(1)} s` }, { label: "All contacts from this address", value: count((await f.one<{ n: number }>(`SELECT count(*)::INTEGER n FROM convs WHERE item=${r.item} AND a=${quote(r.a)} AND b=${quote(r.b)}`)).n), filter: `wr.item == "${letter}" && ip.addr == ${r.a} && ip.addr == ${r.b}` }],
+        sentence: `${label(r.item, r.a)} in item ${letter} connected to ${r.b} ${Math.abs(gap).toFixed(1)} seconds ${gap >= 0 ? "after" : "before"} ${u.whoName} began to upload to it in item ${u.item}. It contacted this server ${plural(contacts.n, "time")} in all, ${contacts.before} of them before the upload.`, limit: `A connection to the same server from another capture, within ${L.nearSeconds} seconds of an unusual upload.`,
+        innocent: "Many people use popular servers at the same time. Check how often this address contacts it otherwise.", why: ["Two captures from different places meet at one server within a minute.", check],
+        facts: [{ label: "Time apart", value: `${Math.abs(gap).toFixed(1)} s` }, { label: "All contacts from this address", value: `${count(contacts.n)}, ${contacts.before} before the upload`, filter: `wr.item == "${letter}" && ip.addr == ${r.a} && ip.addr == ${r.b}` }],
         filter: convFilter(letter, r), data: { upload: u.id, gap } });
     }
+  }
+
+  // One connection, recorded in two places -----------------------------------------------------------
+  for (const s of found.links.shared.filter((x) => Math.max(x.sent, x.received) >= L.uploadBytes)) {
+    const x = c.names.item(s.a.item)!, y = c.names.item(s.b.item)!;
+    await add({
+      detector: "sameconn", severity: "notable", extra: 35, item: s.a.item, who: s.a.from, other: s.server, start: s.a.t0, end: s.b.t0, title: `Items ${s.a.item} and ${s.b.item} recorded the same connection`,
+      sentence: `The connection from ${label(x, s.a.from)} to ${label(x, s.server)} in item ${s.a.item} and the one from ${s.b.from} in item ${s.b.item} are the same one, seen at both ends. Both carried exactly ${count(s.sent)} bytes out and ${count(s.received)} back, and they began ${Math.abs(s.apartMs).toFixed(0)} ms apart.${s.sameAddress ? "" : ` So ${s.b.from} is the address under which item ${s.a.item}'s network appears outside.`}`,
+      limit: `Same server and port, exactly the same number of bytes in both directions, and a start within 2 seconds.`, innocent: "Two different connections with exactly the same sizes at the same moment. For large transfers that is very unlikely.",
+      why: [...(s.samePort ? [`Both use the client port ${s.a.port}.`] : ["The client port differs, which address translation can do."]), ...(s.sni ? [`Both ask for the server name ${s.sni}.`] : []), ...(s.ja4 ? [`Both have the TLS fingerprint ${s.ja4}.`] : []), clockCheck(found.links, s.a.item, s.b.item)],
+      facts: [{ label: `Item ${s.a.item}`, value: `${s.a.from}, port ${s.a.port}`, filter: s.a.filter }, { label: `Item ${s.b.item}`, value: `${s.b.from}, port ${s.b.port} (${name(y, s.server)})`, filter: s.b.filter }, { label: "Bytes out", value: count(s.sent) }, { label: "Bytes back", value: count(s.received) }, { label: "Time apart", value: `${s.apartMs.toFixed(1)} ms` }],
+      filter: `(${s.a.filter}) || (${s.b.filter})`, data: { shared: s },
+    });
   }
 
   // Servers never seen before ----------------------------------------------------------------------

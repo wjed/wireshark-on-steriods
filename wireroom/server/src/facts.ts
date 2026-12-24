@@ -97,22 +97,24 @@ export class Facts {
       await this.run(`CREATE OR REPLACE TABLE ${raw} (seq INTEGER, ${FIELDS.map((f) => `${f.column} VARCHAR`).join(", ")}, part SMALLINT)`);
     }
     const select = FIELDS.map((f) =>
-      f.type === "num" ? `${numeric(`r.${f.column}`)} AS ${f.column}`
+      f.field === "tcp.stream" || f.field === "udp.stream" ? `CASE WHEN r.${f.column} IS NOT NULL THEN ck.s END AS ${f.column}` : f.type === "num" ? `${numeric(`r.${f.column}`)} AS ${f.column}`
         : f.type === "flag" ? `(r.${f.column} IS NOT NULL) AS ${f.column}` : f.type === "text" ? `r.${f.column}` : `${first(`r.${f.column}`)} AS ${f.column}`).join(", ");
     const a = (v: string) => `COALESCE(${first(`r.ip_${v}`)}, ${first(`r.ipv6_${v}`)}, ${v === "src" ? first("r.arp_src_proto_ipv4") : first("r.arp_dst_proto_ipv4")}, ${first(`r.eth_${v}`)})`;
     const port = (v: string) => `COALESCE(${numeric(`r.tcp_${v}`)}, ${numeric(`r.udp_${v}`)})`;
-    // Every conversation gets a number of its own, because the decoder counts from 0 in each part.
+    // Every conversation gets a number of its own, because the decoder counts from 0 in each part. The stream
+    // numbers (s) are counted again over the whole item, in order of appearance, as Wireshark does on one file.
     const ckey = `CASE WHEN r.tcp_stream IS NOT NULL THEN i.part*10000000000 + ${numeric("r.tcp_stream")}::BIGINT*2
            WHEN r.udp_stream IS NOT NULL THEN i.part*10000000000 + ${numeric("r.udp_stream")}::BIGINT*2+1
            ELSE -1 - (hash(least(${a("src")},${a("dst")}), greatest(${a("src")},${a("dst")}), r.col_protocol) >> 2)::BIGINT END`;
     const base = (await this.one<{ m: number | null }>(`SELECT max(conv) m FROM packets`)).m ?? 0;
-    await this.run(`CREATE OR REPLACE TABLE ck AS SELECT ckey, ${base} + (row_number() OVER (ORDER BY min(num)))::INTEGER AS c FROM (SELECT i.num, ${ckey} AS ckey FROM ${idx} i LEFT JOIN ${raw} r ON r.part=i.part AND r.seq=i.seq) GROUP BY ckey`);
+    await this.run(`CREATE OR REPLACE TABLE ck AS SELECT ckey, ${base} + (row_number() OVER (ORDER BY min(num)))::INTEGER AS c,
+      (row_number() OVER (PARTITION BY ckey % 2, ckey < 0 ORDER BY min(num)) - 1)::INTEGER AS s FROM (SELECT i.num, ${ckey} AS ckey FROM ${idx} i LEFT JOIN ${raw} r ON r.part=i.part AND r.seq=i.seq) GROUP BY ckey`);
     await this.run(`INSERT INTO packets SELECT * FROM (SELECT ${item}::BIGINT*4294967296 + i.num AS id, ${item} AS item, i.num, i.ts, i.len, i.caplen, i.part, i.seq, i.off, i.flag, r.seq IS NOT NULL AS decoded, ck.c AS conv,
       ${a("src")} AS src, ${a("dst")} AS dst, ${port("srcport")} AS sport, ${port("dstport")} AS dport, ${select}
       FROM ${idx} i LEFT JOIN ${raw} r ON r.part=i.part AND r.seq=i.seq JOIN ck ON ck.ckey=(${ckey})) ORDER BY ts, id`);
     await this.run(`DROP TABLE ck`);
     for (const f of FIELDS) {
-      if (f.type === "flag") continue;
+      if (f.type === "flag" || f.field.endsWith(".stream")) continue;
       await this.run(`INSERT INTO more SELECT ${item}::BIGINT*4294967296 + i.num, '${f.field}', unnest(string_split(r.${f.column}, ${S}))
         FROM (SELECT part, seq, ${f.column} FROM ${raw} WHERE contains(${f.column}, ${S})) r JOIN ${idx} i ON r.part=i.part AND r.seq=i.seq`);
     }

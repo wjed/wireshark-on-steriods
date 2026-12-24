@@ -9,7 +9,8 @@
   "outsideTheDates": "Sealed. Counted, never decoded, indexed or shown, until the Review role records a decision.",
   "addressingKeeps": ["hardware addresses", "network addresses", "protocol and port numbers", "packet sizes and times"],
   "addressingDrops": ["everything after the TCP, UDP or ICMP header, including names in DNS, TLS and DHCP", "decryption keys"],
-  "otherPeople": "When an order covers named devices, every packet that no covered device sent or received is cut down to addressing. Opening one takes a written reason.",
+  "otherPeople": "When an order covers named devices, every packet that no covered device sent or received is cut down to addressing. An analyst can ask for one conversation, with a written reason. Review decides.",
   "whoMayDecideOnSealed": "review",
-  "whoMayOpenHidden": ["analysis", "review"]
+  "whoMayAskToOpenHidden": ["analysis"],
+  "whoMayOpenHidden": "review"
 }

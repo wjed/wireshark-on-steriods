@@ -123,7 +123,7 @@ export function writeMixed(c: Case, refs: PacketRef[], file: string, labels = fa
 
 const WINDOW = { packets: 2500, bytes: 6e6, before: 300, after: 30, start: 40 };
 
-interface PacketRow { item: number; num: number; conv: number; part: number; frame_protocols: string | null; decoded: boolean; ts: string; sport: number; dport: number; src: string; dst: string; flag: number; caplen: number; len: number }
+interface PacketRow { item: number; num: number; conv: number; part: number; frame_protocols: string | null; decoded: boolean; ts: string; sport: number; dport: number; src: string; dst: string; flag: number; caplen: number; len: number; tcp_stream: number | null; udp_stream: number | null }
 
 /** Other packets the decoder needs in order to understand this conversation. */
 async function helpers(c: Case, p: PacketRow): Promise<string> {
@@ -135,7 +135,7 @@ async function helpers(c: Case, p: PacketRow): Promise<string> {
 
 async function rowOf(c: Case, letter: string, num: number): Promise<PacketRow> {
   const item = c.item(letter);
-  const row = await c.facts.one<PacketRow>(`SELECT item, num, conv, part::INTEGER part, frame_protocols, decoded, ts::VARCHAR ts, sport, dport, src, dst, flag::INTEGER flag, caplen, len FROM packets WHERE id=${item.id}::BIGINT*4294967296+${num}`);
+  const row = await c.facts.one<PacketRow>(`SELECT item, num, conv, part::INTEGER part, frame_protocols, decoded, ts::VARCHAR ts, sport, dport, src, dst, flag::INTEGER flag, caplen, len, tcp_stream, udp_stream FROM packets WHERE id=${item.id}::BIGINT*4294967296+${num}`);
   if (!row) {
     if (item.split && num > 0 && num <= item.split.packets) throw Object.assign(new Error(`Packet ${num} of item ${letter} is sealed or was not kept. Only Review can decide about sealed packets.`), { status: 403 });
     throw Object.assign(new Error(`Item ${letter} has no packet ${num}.`), { status: 404 });
@@ -170,8 +170,9 @@ export async function packetDetail(c: Case, letter: string, num: number, whole =
   const d = await sharkd.use(slice.file, (s) => s.call("frame", { frame, proto: true, bytes: true, columns: true, color: true }));
   relabel(d.tree, frame, num, letter);
   renumber(d.tree, slice.nums);
+  restate(d.tree, p, slice);
   return {
-    item: letter, num, conv: p.conv, flag: p.flag, decoded: p.decoded, ts: p.ts, len: p.len, caplen: p.caplen,
+    item: letter, num, conv: p.conv, stream: p.tcp_stream !== null ? { kind: "tcp", n: p.tcp_stream } : p.udp_stream !== null ? { kind: "udp", n: p.udp_stream } : null, flag: p.flag, authority: p.flag ? withheld(c, p) : "", decoded: p.decoded, ts: p.ts, len: p.len, caplen: p.caplen,
     tree: d.tree, bytes: d.bytes ?? "", sources: d.ds ?? [], follow: (d.fol ?? []).map((f: string[]) => f[0]), color: d.bg ? { bg: d.bg, fg: d.fg } : null,
     slice: { packets: slice.nums.length, conversation: slice.total, whole: slice.whole }, ms: { cut: cutDone - start, decode: performance.now() - cutDone },
   };
@@ -199,8 +200,27 @@ function renumber(nodes: any[], nums: number[]) {
   }
 }
 
+/** Says who removed the content, and why. The evidence itself is complete. */
+function withheld(c: Case, p: PacketRow) {
+  const a = c.items[p.item - 1].authority;
+  return `Content withheld by WIREROOM under ${a.reference}: ${p.flag === 2 ? "the order does not cover these people" : "addressing only"}. The packet in the evidence has ${p.len.toLocaleString("en-US")} bytes; ${p.caplen} were kept.`;
+}
+/** The engine cannot know that WIREROOM removed bytes, so its remark has to be corrected. */
+export const notCaptured = (text: string) => text.replace(/\[Packet size limited during capture: ([^\]]*?) truncated\]/g, "[$1: content withheld by WIREROOM]").replace(/\[Packet size limited during capture\]/g, "[Content withheld by WIREROOM]");
+
+/** Corrects what the decoder can only judge from the slice in front of it. */
+function restate(nodes: any[], p: PacketRow, slice: Slice) {
+  for (const n of nodes ?? []) {
+    if (n.fn === "tcp.stream" || n.fn === "udp.stream") { const s = n.fn === "tcp.stream" ? p.tcp_stream : p.udp_stream; if (s !== null) { n.l = String(n.l).replace(/\d+/, String(s)); n.f = `${n.fn} == ${s}`; } }
+    else if (n.fn === "tcp.completeness" && !slice.whole) { n.l = `[Conversation completeness: not judged, ${slice.nums.length} of ${slice.total.toLocaleString("en-US")} packets were decoded for this view]`; delete n.f; delete n.n; }
+    if (p.flag) n.l = notCaptured(String(n.l));
+    if (n.n) restate(n.n, p, slice);
+  }
+}
+
 export async function followStream(c: Case, letter: string, num: number, kind: string) {
   const p = await rowOf(c, letter, num);
+  if (p.flag) throw Object.assign(new Error(withheld(c, p)), { status: 403 });
   const slice = await sliceAround(c, p, true);
   const frame = slice.nums.indexOf(num) + 1;
   return sharkd.use(slice.file, async (s) => {
@@ -208,15 +228,21 @@ export async function followStream(c: Case, letter: string, num: number, kind: s
     const f = (d.fol ?? []).find((x: string[]) => x[0] === kind);
     if (!f) throw Object.assign(new Error(`This packet is not part of a ${kind} stream.`), { status: 400 });
     const r = await s.call("follow", { follow: kind, filter: f[1] }, 60_000);
-    const limit = 2_000_000;
+    // The client is whoever opened the conversation, and a chunk belongs to whoever sent its packet. sharkd's own
+    // labels cannot be used for this: it counts the bytes under the other side's name.
+    const v = await c.facts.one<{ a: string; b: string; aport: number; bport: number }>(`SELECT a, b, aport, bport FROM convs WHERE conv=${p.conv}`);
+    const sender = new Map((await c.facts.rows<{ num: number; src: string; sport: number }>(`SELECT num, src, sport FROM packets WHERE item=${p.item} AND conv=${p.conv}`)).map((x) => [x.num, `${x.src}:${x.sport}`]));
+    const client = `${v.a}:${v.aport}`, limit = 2_000_000, bytes = [0, 0];
     let used = 0;
     const chunks: { num: number; server: boolean; data: string }[] = [];
     for (const x of r.payloads ?? []) {
-      if (used > limit) break;
-      used += x.d.length * 0.75;
-      chunks.push({ num: slice.nums[x.n - 1], server: !!x.s, data: x.d });
+      const n = slice.nums[x.n - 1], server = sender.get(n) !== client, size = Math.floor((x.d.length * 3) / 4) - (x.d.endsWith("==") ? 2 : x.d.endsWith("=") ? 1 : 0);
+      bytes[server ? 1 : 0] += size;
+      if (used > limit) continue;
+      used += size;
+      chunks.push({ num: n, server, data: x.d });
     }
-    return { kind, client: `${r.chost}:${r.cport}`, server: `${r.shost}:${r.sport}`, clientBytes: r.cbytes, serverBytes: r.sbytes, chunks, cut: used > limit, shown: used, whole: slice.whole, item: letter };
+    return { kind, client, server: `${v.b}:${v.bport}`, clientBytes: bytes[0], serverBytes: bytes[1], chunks, cut: used > limit, shown: used, whole: slice.whole, item: letter };
   });
 }
 

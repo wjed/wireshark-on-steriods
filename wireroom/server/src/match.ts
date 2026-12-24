@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import type { AccountFact } from "./analysis.ts";
 import type { Case } from "./case.ts";
 import { quote } from "./facts.ts";
+import type { Links } from "./links.ts";
 import { spell } from "./case.ts";
 
 export interface Signal { kind: string; text: string; points: number; proofs: { item: string; filter: string }[] }
@@ -18,7 +19,7 @@ interface Trait { item: number; ip: string; value: string; num: number }
 /** The locally administered bit: phones and laptops set it when they make an address up. */
 export const madeUp = (mac: string) => !!(parseInt(mac.slice(0, 2), 16) & 2);
 
-export async function matchDevices(c: Case, accounts: AccountFact[]): Promise<Match[]> {
+export async function matchDevices(c: Case, accounts: AccountFact[], links: Links): Promise<Match[]> {
   const f = c.facts;
   const devices = await f.rows<Device>(`SELECT item, ip, mac, name, local, t0::VARCHAR t0, t1::VARCHAR t1 FROM hosts WHERE local OR NOT (starts_with(ip,'10.') OR starts_with(ip,'192.168.') OR starts_with(ip,'172.'))`);
   const key = (item: number, ip: string) => `${item}/${ip}`;
@@ -68,6 +69,14 @@ export async function matchDevices(c: Case, accounts: AccountFact[]): Promise<Ma
   const users = accounts.filter((a) => a.service !== "Phone").map((a) => ({ item: c.names.item(a.item)!, ip: a.client, value: `${a.service}: ${a.user}`, num: a.num }));
   compare(users, "Account", (n) => (n <= 3 ? 15 : 0), (v) => `Both used the account ${v}`, (_, t) => `frame.number == ${t.num}`);
 
+  // The very same connections in both captures. That is as good as it gets for an address.
+  const same = new Map<string, typeof links.shared>();
+  for (const s of links.shared) if (s.sameAddress && s.samePort) { const k = `${s.a.item}/${s.b.item}/${s.a.from}`; same.set(k, [...(same.get(k) ?? []), s]); }
+  for (const list of same.values()) {
+    const s = list[0], x = byKey.get(key(c.names.item(s.a.item)!, s.a.from)), y = byKey.get(key(c.names.item(s.b.item)!, s.b.from));
+    if (x && y) signal(x, y, "for", { kind: "Same connections", points: 60, text: `${list.length} ${list.length === 1 ? "connection is" : "connections are"} in both captures: same addresses, same ports, same number of bytes, at most ${Math.ceil(Math.max(...list.map((v) => Math.abs(v.apartMs))))} ms apart`, proofs: [{ item: s.a.item, filter: s.a.filter }, { item: s.b.item, filter: s.b.filter }] });
+  }
+
   const out: Match[] = [];
   for (const m of found.values()) {
     const x = byKey.get(key(c.names.item(m.a.item)!, m.a.ip))!, y = byKey.get(key(c.names.item(m.b.item)!, m.b.ip))!;
@@ -86,6 +95,9 @@ export async function matchDevices(c: Case, accounts: AccountFact[]): Promise<Ma
         if (gap.before && gap.after) m.for.push({ kind: "Never in two places", points: 8, text: `${x.name || x.ip} went quiet in item ${m.a.item} ${spell(Number(BigInt(y.t0) - BigInt(gap.before)) / 1e9)} before it appeared in item ${m.b.item}, and came back after it had left`, proofs: [] });
       }
     }
+    // The same check-ins must not count twice, once for the program and once for the server.
+    const print = m.for.find((s) => s.kind === "TLS fingerprint"), rare = m.for.find((s) => s.kind === "Rare server");
+    if (print && rare) { rare.points = 3; rare.text += ". Mostly the same connections as the TLS fingerprint, so it adds little"; }
     m.score = Math.max(0, Math.min(100, [...m.for, ...m.against].reduce((s, v) => s + v.points, 0)));
     m.confidence = m.score >= 70 ? "high" : m.score >= 40 ? "medium" : "low";
     m.for.sort((a, b) => b.points - a.points);

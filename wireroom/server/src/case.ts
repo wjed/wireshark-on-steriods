@@ -25,7 +25,7 @@ export const STAGES: Stage[] = ["received", "verified", "processed", "analyzed",
 
 export interface Authority { type: string; reference: string; start: string; end: string; content: boolean; devices?: string[] }
 export interface Problem {
-  id: string; kind: "duplicate" | "truncated" | "clock" | "sealed" | "hidden" | "stripped" | "duration" | "decoder" | "content";
+  id: string; kind: "duplicate" | "truncated" | "clock" | "sealed" | "hidden" | "stripped" | "duration" | "decoder" | "content" | "sourcehash";
   title: string; text: string; suggestion?: string; state: "open" | "resolved" | "info"; resolution?: string; proof?: { filter: string };
 }
 export interface Item {
@@ -33,6 +33,9 @@ export interface Item {
   authority: Authority;
   status: "expected" | "receiving" | "waiting" | "working" | "ready" | "duplicate" | "failed";
   size: number; sha256: string; copyVerified: string; stored: string; format: string; duplicateOf: string;
+  /** The hash the collector wrote on the delivery sheet, if there was one. */
+  sourceSha256: string;
+  requests: { id: string; pair: string; packets: number; reason: string; role: string; person: string; time: string; status: "open" | "approved" | "refused"; answer: string }[];
   receivedAt: string; stages: Partial<Record<Stage, string>>; holder: Role; holderSince: string;
   clockOffsetNs: string; unsealed: boolean; opened: { pair: string; reason: string; role: string; time: string }[];
   split: Omit<SplitResult, "parts" | "indexFile"> & { parts: PartInfo[] } | null;
@@ -48,7 +51,7 @@ export class CaseError extends Error { constructor(message: string, readonly sta
 const now = () => new Date().toISOString();
 const nsOf = (iso: string) => String(BigInt(Date.parse(iso)) * 1_000_000n);
 
-export interface CaseInfo { id: string; name: string; summary: string; question: string; created: string; deliveryFolder?: string; demo?: boolean; first?: boolean }
+export interface CaseInfo { id: string; name: string; summary: string; question: string; created: string; deliveryFolder?: string; timeNote?: string; demo?: boolean; first?: boolean }
 
 export class Case extends EventEmitter {
   readonly dir: string;
@@ -116,7 +119,7 @@ export class Case extends EventEmitter {
 
   // Intake --------------------------------------------------------------------------------------
 
-  expect(d: { letter?: string; title: string; file: string; collectedBy: string; where: string; how: string; authority: Authority }): Item {
+  expect(d: { letter?: string; title: string; file: string; collectedBy: string; where: string; how: string; authority: Authority; sha256?: string }): Item {
     const rule = rules.rules[d.authority.type];
     if (!rule) throw new CaseError("Choose the type of legal authority.");
     const s = Date.parse(d.authority.start), e = Date.parse(d.authority.end);
@@ -127,14 +130,14 @@ export class Case extends EventEmitter {
     const authority = { ...d.authority, content: d.authority.content && rule.mayReadContent, devices: d.authority.devices ?? [] };
     const item: Item = {
       id, letter, title: d.title, fileName: d.file, collectedBy: d.collectedBy, where: d.where, how: d.how, authority, status: "expected", size: 0, sha256: "", copyVerified: "",
-      stored: "", format: "", duplicateOf: "", receivedAt: "", stages: {}, holder: "intake", holderSince: now(), clockOffsetNs: "0", unsealed: false, opened: [], split: null, problems: [], error: "", timings: {}, settings: null,
+      stored: "", format: "", duplicateOf: "", sourceSha256: (d.sha256 ?? "").toLowerCase(), requests: [], receivedAt: "", stages: {}, holder: "intake", holderSince: now(), clockOffsetNs: "0", unsealed: false, opened: [], split: null, problems: [], error: "", timings: {}, settings: null,
     };
     if (rule.maxDays && (e - s) / 86_400_000 > rule.maxDays + 0.01) {
       item.problems.push({ id: "duration", kind: "duration", state: "open", title: "Authority runs longer than allowed", text: `${rule.label}s run at most ${rule.maxDays} days in these rules. The dates given cover ${Math.round((e - s) / 86_400_000)} days.`, suggestion: "Check the dates on the order." });
     }
     this.items.push(item);
     this.saveItem(item);
-    this.custody.add("intake", "Delivery registered", letter, { title: d.title, file: d.file, collectedBy: d.collectedBy, where: d.where, how: d.how, authority });
+    this.custody.add("intake", "Delivery registered", letter, { title: d.title, file: d.file, collectedBy: d.collectedBy, where: d.where, how: d.how, authority, sha256OnDeliverySheet: item.sourceSha256 || "none given" });
     return item;
   }
 
@@ -170,6 +173,12 @@ export class Case extends EventEmitter {
       item.sha256 = hash.digest("hex");
       item.stages.received = now();
       this.custody.add(role, "Evidence received and hashed", item.letter, { file: item.fileName, bytes: done, sha256: item.sha256 });
+      if (item.sourceSha256) {
+        const same = item.sourceSha256 === item.sha256;
+        item.problems = item.problems.filter((p) => p.kind !== "sourcehash");
+        if (!same) item.problems.push({ id: "sourcehash", kind: "sourcehash", state: "open", title: "Not the file on the delivery sheet", text: `The collector wrote down the hash ${item.sourceSha256}. The file that arrived has ${item.sha256}. It is not the same file.`, suggestion: "Ask the collector before using this item." });
+        this.custody.add(role, same ? "Hash matches the delivery sheet" : "HASH DOES NOT MATCH THE DELIVERY SHEET", item.letter, { deliverySheet: item.sourceSha256 });
+      }
       shown = 0;
       const copy = await sha256File(temp, (n) => report("check copy", n));
       if (copy !== item.sha256) throw new CaseError("The stored copy does not match the delivery. Nothing was kept.");
@@ -181,6 +190,7 @@ export class Case extends EventEmitter {
         fs.rmSync(temp);
         item.status = "duplicate";
         item.duplicateOf = twin.letter;
+        item.copyVerified = "";
         item.problems = [{ id: "duplicate", kind: "duplicate", state: "resolved", title: `Exact duplicate of item ${twin.letter}`, text: `The SHA-256 hash is the same as item ${twin.letter}, so the two files are identical, byte for byte. The delivery is recorded and the second copy was not kept.`, resolution: "Recorded, not processed twice" }];
         this.custody.add(role, "Duplicate delivery recorded", item.letter, { sameAs: twin.letter, sha256: item.sha256 });
       } else {
@@ -349,7 +359,7 @@ export class Case extends EventEmitter {
 
   private findProblems(item: Item, failures: { part: string; error: string; rows: number; packets: number }[]) {
     const s = item.split!;
-    const keep = item.problems.filter((p) => ["duration", "duplicate"].includes(p.kind));
+    const keep = item.problems.filter((p) => ["duration", "duplicate", "sourcehash"].includes(p.kind));
     const old = new Map(item.problems.map((p) => [p.id, p]));
     const add = (p: Problem) => keep.push(p);
     const count = (n: number) => n.toLocaleString("en-US");
@@ -366,7 +376,7 @@ export class Case extends EventEmitter {
       add({ id: "sealed", kind: "sealed", state: old.get("sealed")?.state === "resolved" ? "resolved" : "open", resolution: old.get("sealed")?.resolution, title: `${count(s.sealed)} packets are outside the authorized dates`,
         text: `They cover ${hours.toFixed(0)} hours, from ${isoNs(s.sealedFirst)} to ${isoNs(s.sealedLast)}. The authority ends at ${item.authority.end.replace("T", " ").replace(/:00Z$/, " UTC")}. They are sealed: counted, never decoded, not searchable.`, suggestion: "Review records a decision." });
     }
-    if (s.hidden) add({ id: "hidden", kind: "hidden", state: "info", title: `${count(s.hidden)} packets belong to people the order does not cover`, text: `Only addressing was kept for them. The order covers ${(item.authority.devices ?? []).join(", ")}. Opening someone else's traffic takes a written reason, which goes into the custody log.` });
+    if (s.hidden) add({ id: "hidden", kind: "hidden", state: "info", title: `${count(s.hidden)} packets belong to people the order does not cover`, text: `Only addressing was kept for them. The order covers ${(item.authority.devices ?? []).join(", ")}. An analyst can ask to open one conversation, with a reason. Review decides, and both go into the custody log.` });
     if (!item.authority.content) add({ id: "content", kind: "content", state: "info", title: "Addressing only", text: `This authority does not allow reading content. ${count(s.stripped)} packets were cut down to addresses, ports, sizes and times before anything was decoded.` });
     for (const f of failures) add({ id: `decoder-${f.part}`, kind: "decoder", state: "info", title: "Part of this item could not be decoded", text: `The decoder stopped on ${f.part} after ${count(f.rows)} of ${count(f.packets)} packets (${f.error}). The rest are listed with addresses and times missing, marked "not decoded". Other parts are complete.` });
     item.problems = keep;
@@ -406,19 +416,45 @@ export class Case extends EventEmitter {
   openHidden(letter: string, pair: string, reason: string, role: Role) {
     this.idle();
     const item = this.item(letter);
-    if (!rules.whoMayOpenHidden.includes(role)) throw new CaseError("Network Analysis or Review can open hidden traffic.", 403);
+    if (role !== rules.whoMayOpenHidden) throw new CaseError("Only Review can open hidden traffic. Network Analysis can ask for it.", 403);
     if (reason.trim().length < 10) throw new CaseError("Write down why this traffic has to be opened (at least 10 characters).");
-    if (!item.split?.hiddenPairs.some(([p]) => p === pair)) throw new CaseError("There is no hidden traffic between these two addresses.");
+    const packets = item.split?.hiddenPairs.find(([p]) => p === pair)?.[1];
+    if (!packets) throw new CaseError("There is no hidden traffic between these two addresses.");
     if (!item.authority.content) throw new CaseError("This authority never allows reading content.", 403);
     item.opened.push({ pair, reason, role, time: now() });
-    this.custody.add(role, "Hidden traffic opened", letter, { between: pair.split("|"), reason });
+    this.custody.add(role, "Hidden traffic opened", letter, { between: pair.split("|"), packets, reason, authority: item.authority.reference });
     this.reprocess(item);
+  }
+
+  /** An analyst asks. Nothing is opened until Review says so. */
+  askToOpen(letter: string, pair: string, reason: string, role: Role) {
+    const item = this.item(letter), packets = item.split?.hiddenPairs.find(([p]) => p === pair)?.[1];
+    if (!rules.whoMayAskToOpenHidden.includes(role)) throw new CaseError("Network Analysis can ask for hidden traffic.", 403);
+    if (reason.trim().length < 10) throw new CaseError("Write down why this traffic has to be opened (at least 10 characters).");
+    if (!packets) throw new CaseError("There is no hidden traffic between these two addresses.");
+    if (item.requests.some((r) => r.pair === pair && r.status === "open")) throw new CaseError("This has been asked already. Review has not decided yet.");
+    item.requests.push({ id: crypto.randomBytes(5).toString("hex"), pair, packets, reason, role, person: this.custody.person, time: now(), status: "open", answer: "" });
+    this.custody.add(role, "Asked Review to open hidden traffic", letter, { between: pair.split("|"), packets, reason });
+    this.saveItem(item);
+  }
+
+  answerRequest(letter: string, id: string, approve: boolean, answer: string, role: Role) {
+    const item = this.item(letter), r = item.requests.find((x) => x.id === id && x.status === "open");
+    if (role !== rules.whoMayOpenHidden) throw new CaseError("Only Review decides about hidden traffic.", 403);
+    if (!r) throw new CaseError("This request has been decided already.");
+    if (answer.trim().length < 10) throw new CaseError("Write down the reason for this decision (at least 10 characters).");
+    if (approve) this.idle();
+    r.status = approve ? "approved" : "refused";
+    r.answer = answer;
+    if (approve) this.openHidden(letter, r.pair, `${answer} (asked for because: ${r.reason})`, role);
+    else { this.custody.add(role, "Request to open hidden traffic refused", letter, { between: r.pair.split("|"), packets: r.packets, reason: answer }); this.saveItem(item); }
   }
 
   private reprocess(item: Item) { item.status = "waiting"; this.saveItem(item); this.enqueue(item.id); }
 
   setHolder(letter: string, holder: Role, role: Role) {
     const i = this.item(letter);
+    if (i.holder === holder) return;
     i.holder = holder; i.holderSince = now();
     this.custody.add(role, `Handed to ${ROLES[holder]}`, letter);
     this.saveItem(i);

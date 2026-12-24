@@ -22,10 +22,9 @@ import time
 import wave
 import zipfile
 
-import numpy as np
-
 import netgen as n
-from netgen import ACK, C2S, FIN, PSH, RST, S2C, SYN, Host
+import numpy as np
+from netgen import ACK, C2S, RST, S2C, SYN, Host
 from scenarios import SCENARIOS, SITES
 
 SECOND = 10**9
@@ -33,11 +32,11 @@ DAY = 86400 * SECOND
 
 
 def when(text):
-    return int(dt.datetime.fromisoformat(text).replace(tzinfo=dt.timezone.utc).timestamp()) * SECOND
+    return int(dt.datetime.fromisoformat(text).replace(tzinfo=dt.UTC).timestamp()) * SECOND
 
 
 def iso(t_ns):
-    return dt.datetime.fromtimestamp(t_ns / 1e9, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    return dt.datetime.fromtimestamp(t_ns / 1e9, dt.UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 def clock(text):
@@ -137,6 +136,7 @@ class Case:
         return t + wait + 400_000
 
     def tcp(self, cap, t, client, server, dport, script, tag=None, **kw):
+        kw.setdefault("loss", 0.0015)
         segments = n.tcp_session(self.rng, t, script, **kw)
         cap.play(0, client, server, self.port(client), dport, segments, tag)
         return segments
@@ -149,7 +149,7 @@ class Case:
     def workdays(self):
         for d in range(self.c["days"]):
             midnight = when(self.c["start"][:10] + "T00:00:00") + d * DAY
-            yield d, midnight, dt.datetime.fromtimestamp(midnight / 1e9, dt.timezone.utc).weekday() not in self.c["weekend"]
+            yield d, midnight, dt.datetime.fromtimestamp(midnight / 1e9, dt.UTC).weekday() not in self.c["weekend"]
 
     def hours(self, host, midnight):
         """Working hours of one machine on one day."""
@@ -276,6 +276,8 @@ class Case:
                 sport, seq = self.port(source), self.rng.getrandbits(32)
                 self.A.tcp(t, source, target, sport, port, SYN, seq, 0, tag=tag)
                 state = "closed" if alive is None else alive.get(target.ip, {}).get(port, "closed" if target.ip in alive else "gone")
+                if state == "gone":                     # nobody answers, so the scanner asks once more
+                    self.A.tcp(t + SECOND, source, target, sport, port, SYN, seq, 0, tag=tag)
                 if state == "closed":
                     self.A.tcp(t + 700_000, target, source, port, sport, RST | ACK, 0, seq + 1, tag=tag)
                 elif state == "open":
@@ -370,7 +372,7 @@ class Case:
         ask = n.http_request("POST", u["host"], "/in/8c21", "sync/2.1", body=self.file, kind="application/zip",
                              extra=f"X-File-Name: {name}\r\nContent-Disposition: attachment; filename=\"{name}\"\r\n")
         script = self.tls.session(c["laptop"]["agent"], u["host"], [(C2S, ask, 0.01), (S2C, n.http_response(at, b"stored\n", "text/plain"), 0.05)], log=True)
-        segments = n.tcp_session(r, at, script, rtt=0.06, rate=u["rate"])
+        segments = n.tcp_session(r, at, script, rtt=0.06, rate=u["rate"], loss=0.0004)
         sport = self.port(lap)
         self.A.play(0, lap, self.outside(u["ip"]), sport, 443, segments, "upload")
         relay = Host(u["ip"], "00:00:5e:00:53:80")
@@ -403,7 +405,7 @@ class Case:
         c, r = self.c, self.rng
         v = c["office_visit"]
         start, end, gw, lap = when(v["from"]), when(v["to"]), self.office_gw, self.office_lap
-        out = lambda ip: Host(ip, gw.mac, ttl=51)       # noqa: E731
+        out = lambda ip: Host(ip, gw.mac, ttl=51)
         guests = [Host(f"{c['office']}{120 + i}" if f"{c['office']}{120 + i}" != lap.ip else f"{c['office']}250",
                        bytes([r.choice([0x2, 0x6, 0xA, 0xE]) | r.randrange(16) << 4]) + r.randbytes(5),
                        r.choice(["phone", "tablet", "laptop"]) + f"-{i:02d}", 64) for i in range(v["devices"])]
@@ -475,17 +477,17 @@ class Case:
                 head += "Content-Type: application/sdp\r\n"
             return (head + f"Content-Length: {len(body)}\r\n\r\n{body}").encode()
         uri = f"sip:{c['to']}@{c['domain']}"
-        put = lambda at, up, data: self.B.udp(at, *((lap, server) if up else (server, lap)), 5060, 5060, data, "call")  # noqa: E731
+        put = lambda at, up, data: self.B.udp(at, *((lap, server) if up else (server, lap)), 5060, 5060, data, "call")
         put(t, True, message(f"INVITE {uri} SIP/2.0", 1, "INVITE", sdp(lap.ip, lport), to=b))
         put(t + 40_000_000, False, message("SIP/2.0 100 Trying", 1, "INVITE", to=b))
         put(t + 300_000_000, False, message("SIP/2.0 180 Ringing", 1, "INVITE"))
         up = t + 6 * SECOND
         put(up, False, message("SIP/2.0 200 OK", 1, "INVITE", sdp(media.ip, rport)))
         put(up + 20_000_000, True, message(f"ACK {uri} SIP/2.0", 1, "ACK"))
-        voice = speech([f"This is a demonstration recording. It is computer speech. Nobody is speaking on this line. "
-                        "The names, the numbers and the companies in this case are made up.",
-                        "This is the other side of the demonstration call. This audio was generated by a computer "
-                        "for a software demonstration. End of recording."], c["seconds"])
+        voice = speech([("This is a demonstration recording. It is computer speech. Nobody is speaking on this line. "
+                        "The names, the numbers and the companies in this case are made up."),
+                        ("This is the other side of the demonstration call. This audio was generated by a computer "
+                        "for a software demonstration. End of recording.")], c["seconds"])
         for way, (src, dst, sport, dport) in enumerate([(lap, media, lport, rport), (media, lap, rport, lport)]):
             seq, stamp, ssrc = r.getrandbits(15), r.getrandbits(31), r.getrandbits(32)
             for i in range(c["seconds"] * 50):
@@ -501,7 +503,7 @@ class Case:
         c, r = self.c, self.rng
         relay, home = self.relay, Host(c["home"]["ip"], "00:00:5e:00:53:a0")
         home_gw = n.mac("00:00:5e:00:53:a1")
-        out = lambda ip: Host(ip, home_gw, ttl=54)      # noqa: E731
+        out = lambda ip: Host(ip, home_gw, ttl=54)
         contact = when(c["upload"]["at"]) + int(c["home"]["delay"] * SECOND)
         visits = [contact] + [when(c["home"]["from"]) + int(h * 3600 * SECOND) for h in (14.2, 37.7, 40.1, 63.9, 88.4, 112.5)]
         c_from, c_to = when(c["relay"]["from"]), when(c["relay"]["to"])
@@ -569,6 +571,14 @@ def speech(texts, seconds):
     return out
 
 
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while block := f.read(1 << 22):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def build(case_id, out, scale=1.0, log=print):
     cfg = SCENARIOS[case_id]
     began = time.time()
@@ -608,7 +618,8 @@ def build(case_id, out, scale=1.0, log=print):
     lap = cfg["laptop"]
     visit = cfg["office_visit"]["from"][:10]
     order_end = (dt.date.fromisoformat(visit) + dt.timedelta(days=29)).isoformat()
-    delivery = {"id": cfg["id"], "name": cfg["name"], "summary": cfg["summary"], "question": cfg["question"], "items": [
+    sums = {k: file_sha256(os.path.join(out, names[k])) for k in "ABCD"}
+    delivery = {"timeNote": "All places in this case keep UTC, so the times on screen are also local times.", "id": cfg["id"], "name": cfg["name"], "summary": cfg["summary"], "question": cfg["question"], "items": [
         {"letter": "A", "file": names["A"], "title": "Company gateway", "collectedBy": "Kowalski, field team" if case_id == "silent-harbor" else "Adeyemi, field team",
          "where": f"{cfg['company']}, main gateway", "how": "Mirror port on the gateway, provided by the company's IT team",
          "authority": {"type": "consent", "reference": "Consent form 1 (synthetic)", "start": d + "T00:00:00Z", "end": last + "T23:59:59Z", "content": True}},
@@ -624,6 +635,9 @@ def build(case_id, out, scale=1.0, log=print):
         {"letter": "E", "file": names["E"], "title": "Company gateway, second delivery", "collectedBy": "Kowalski, field team" if case_id == "silent-harbor" else "Adeyemi, field team",
          "where": f"{cfg['company']}, main gateway", "how": "Sent again by the company's IT team",
          "authority": {"type": "consent", "reference": "Consent form 1 (synthetic)", "start": d + "T00:00:00Z", "end": last + "T23:59:59Z", "content": True}}]}
+    for item in delivery["items"]:                       # the hash the collector wrote down; the provider gave none for item D
+        if item["letter"] in "ABC":
+            item["sha256"] = sums[item["letter"]]
     for name, data in (("truth.json", truth), ("case.json", delivery)):
         with open(os.path.join(out, name), "w", encoding="utf-8") as f:
             json.dump(data, f, indent=1)

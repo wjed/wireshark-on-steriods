@@ -152,7 +152,9 @@ export async function ask(c: Case, question: string) {
 async function answer(c: Case, filter: string) {
   const { sql } = await c.where(filter), names = await hostNames(c), f = c.facts;
   const t = await f.one<{ n: number; bytes: number; a: string; b: string; convs: number }>(`SELECT count(*)::INTEGER n, sum(len)::BIGINT bytes, min(ts)::VARCHAR a, max(ts)::VARCHAR b, count(DISTINCT conv)::INTEGER convs FROM packets WHERE ${sql}`);
-  if (!t.n) return { packets: 0, text: "No packets match.", rows: [], events: [] };
+  const blind = c.items.filter((i) => i.split && !i.authority.content).map((i) => i.letter), hidden = c.items.filter((i) => i.split?.hidden).map((i) => i.letter);
+  const note = [blind.length ? `Item ${blind.join(", ")} was collected as addressing only, so no question about content can be answered from it.` : "", hidden.length ? `In item ${hidden.join(", ")}, only the covered devices can be read.` : ""].filter(Boolean).join(" ");
+  if (!t.n) return { packets: 0, text: "This filter found nothing. That is not the same as \"no\": look at the filter, and ask again if it does not say what you meant.", note, rows: [], events: [] };
   const rows = await f.rows(`SELECT item, src, dst, sum(COALESCE(tcp_len, udp_length-8, 0))::BIGINT payload, count(*)::INTEGER n, min(ts)::VARCHAR t FROM packets WHERE ${sql} GROUP BY 1,2,3 ORDER BY 4 DESC, 5 DESC LIMIT 6`);
   const events: { id: string; title: string; sentence: string; filter: string; count: number }[] = [];
   for (const a of c.analysis!.alerts.filter((x) => x.severity !== "low")) {
@@ -161,7 +163,7 @@ async function answer(c: Case, filter: string) {
     if (both.n >= Math.max(1, a.proof.count * 0.25)) events.push({ id: a.id, title: a.title, sentence: a.sentence, filter: a.proof.filter, count: a.proof.count });
   }
   return {
-    packets: t.n, text: `${count(t.n)} packets in ${count(t.convs)} conversations, ${mb(t.bytes)}, from ${isoNs(t.a)} to ${isoNs(t.b)}.`,
+    note, packets: t.n, text: `${count(t.n)} packets in ${count(t.convs)} conversations, ${mb(t.bytes)}, from ${isoNs(t.a)} to ${isoNs(t.b)}.`,
     rows: rows.map((r) => ({ item: c.letterOf(r.item), from: names(r.item, r.src), to: names(r.item, r.dst), payload: r.payload, packets: r.n, first: r.t, filter: `(${filter}) && wr.item == "${c.letterOf(r.item)}" && wr.src == "${r.src}" && wr.dst == "${r.dst}"` })), events: events.slice(0, 6),
   };
 }

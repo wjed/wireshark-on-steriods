@@ -78,7 +78,7 @@ on("POST", "/cases", async (x) => {
     const d = deliveries().find((v) => v.id === b.delivery);
     if (!d) throw new CaseError("That delivery folder is not there.", 404);
     const sheet = readJson(path.join(d.folder, "case.json"));
-    const c = await newCase({ name: sheet.name, summary: sheet.summary, question: sheet.question, deliveryFolder: d.folder }, `${d.id}-live`);
+    const c = await newCase({ name: sheet.name, summary: sheet.summary, question: sheet.question, timeNote: sheet.timeNote, deliveryFolder: d.folder }, `${d.id}-live`);
     for (const i of sheet.items) c.expect(i);
     return c.info;
   }
@@ -98,7 +98,7 @@ on("DELETE", "/cases/:id", async (x) => {
 });
 on("GET", "/cases/:id", async (x) => {
   const c = await openCase(x.p[0]);
-  return { info: c.info, items: c.items, phase: c.phase, work: c.work, analysis: c.analysis, pins: c.all<Pin>("pin"), questions: c.all("question"), views: c.all("view"), reports: c.all<Report>("report"), links: c.all("link"), custody: c.custody.read().length };
+  return { info: c.info, items: c.items, phase: c.phase, work: c.work, analysis: c.analysis, pins: c.all<Pin>("pin"), questions: c.all("question"), views: c.all("view"), reports: c.all<Report>("report"), links: c.all("link"), confirms: c.all("confirm"), custody: c.custody.read().length };
 });
 on("GET", "/cases/:id/events", async (x) => {
   const c = await openCase(x.p[0]);
@@ -113,7 +113,7 @@ on("GET", "/cases/:id/events", async (x) => {
   return undefined;
 });
 on("POST", "/cases/:id/expect", async (x) => { need(x.role, ["intake"], "register a delivery"); const b = await x.body(); const a = b.authority ?? {};
-  return (await openCase(x.p[0])).expect({ title: str(b.title, 120) || "Untitled", file: str(b.file, 260), collectedBy: str(b.collectedBy, 120), where: str(b.where, 200), how: str(b.how, 300), authority: { type: str(a.type), reference: str(a.reference, 120), start: str(a.start), end: str(a.end), content: a.content === true, devices: Array.isArray(a.devices) ? a.devices.map((d: unknown) => str(d, 60)).filter(Boolean).slice(0, 50) : [] } }); });
+  return (await openCase(x.p[0])).expect({ title: str(b.title, 120) || "Untitled", file: str(b.file, 260), collectedBy: str(b.collectedBy, 120), where: str(b.where, 200), how: str(b.how, 300), sha256: /^[0-9a-f]{64}$/i.test(str(b.sha256)) ? str(b.sha256) : undefined, authority: { type: str(a.type), reference: str(a.reference, 120), start: str(a.start), end: str(a.end), content: a.content === true, devices: Array.isArray(a.devices) ? a.devices.map((d: unknown) => str(d, 60)).filter(Boolean).slice(0, 50) : [] } }); });
 on("PUT", "/cases/:id/items/:letter/file", async (x) => { need(x.role, ["intake"], "take in evidence"); const c = await openCase(x.p[0]), i = c.item(x.p[1]); return c.receive(i, x.req, Number(x.req.headers["content-length"] ?? 0), x.role); });
 on("POST", "/cases/:id/take-in", async (x) => {
   need(x.role, ["intake"], "take in evidence");
@@ -126,6 +126,18 @@ on("POST", "/cases/:id/show-folder", async (x) => { const c = await openCase(x.p
 on("POST", "/cases/:id/items/:letter/clock", async (x) => { (await openCase(x.p[0])).applyClock(x.p[1], x.role); return { ok: true }; });
 on("POST", "/cases/:id/items/:letter/sealed", async (x) => { const b = await x.body(); (await openCase(x.p[0])).decideSealed(x.p[1], b.open === true, str(b.reason, 1000), x.role); return { ok: true }; });
 on("POST", "/cases/:id/items/:letter/open", async (x) => { const b = await x.body(); (await openCase(x.p[0])).openHidden(x.p[1], str(b.pair, 200), str(b.reason, 1000), x.role); return { ok: true }; });
+on("POST", "/cases/:id/items/:letter/ask", async (x) => { const b = await x.body(); (await openCase(x.p[0])).askToOpen(x.p[1], str(b.pair, 200), str(b.reason, 1000), x.role); return { ok: true }; });
+on("POST", "/cases/:id/items/:letter/requests/:rid", async (x) => { const b = await x.body(); (await openCase(x.p[0])).answerRequest(x.p[1], x.p[2], b.approve === true, str(b.answer, 1000), x.role); return { ok: true }; });
+on("POST", "/cases/:id/confirm/:alert", async (x) => {
+  need(x.role, ["analysis", "review"], "record a confirmation");
+  const c = await openCase(x.p[0]), b = await x.body(), a = c.analysis?.alerts.find((v) => v.id === x.p[1]);
+  if (!a) throw new CaseError("That alert is gone.", 404);
+  if (str(b.by).trim().length < 5) throw new CaseError("Say who confirmed it, and how.");
+  const v = { id: a.id, by: str(b.by, 300), role: x.role, person: c.custody.person, at: new Date().toISOString() };
+  c.put("confirm", a.id, v);
+  c.custody.add(x.role, "Ordinary explanation confirmed", a.item, { alert: a.title, confirmedBy: v.by });
+  return v;
+});
 on("POST", "/cases/:id/items/:letter/holder", async (x) => { const b = await x.body(); if (!(b.holder in ROLES)) throw new CaseError("Choose a role."); (await openCase(x.p[0])).setHolder(x.p[1], b.holder, x.role); return { ok: true }; });
 on("GET", "/cases/:id/custody", async (x) => { const c = await openCase(x.p[0]); return { entries: c.custody.read(), chain: c.custody.verify() }; });
 on("POST", "/cases/:id/verify", async (x) => (await openCase(x.p[0])).verifyEvidence(x.role, undefined));
@@ -190,7 +202,11 @@ on("POST", "/cases/:id/pins", async (x) => {
     pin.title ||= "Pinned view";
     if (b.image) { if (!/^data:image\/png;base64,[A-Za-z0-9+/=]{1,8000000}$/.test(b.image)) throw new CaseError("The picture is not usable."); pin.image = b.image; }
   } else throw new CaseError("That cannot be pinned.");
+  // The same packets under two labels are one exhibit.
+  pin.proofs = pin.proofs.filter((p, i) => pin.proofs.findIndex((q) => q.proof.digest === p.proof.digest) === i);
+  pin.person = c.custody.person;
   c.put("pin", pin.id, pin);
+  c.custody.add(x.role, "Finding pinned", "", { finding: pin.title, id: pin.id, packets: pin.proofs.map((p) => p.proof.count), digest: pin.proofs[0]?.proof.digest.slice(0, 16) });
   return pin;
 });
 on("PATCH", "/cases/:id/pins/:pin", async (x) => {
@@ -199,15 +215,18 @@ on("PATCH", "/cases/:id/pins/:pin", async (x) => {
   if (b.status) {
     need(x.role, ["review"], "accept or reject findings");
     if (!["accepted", "rejected", "proposed"].includes(b.status)) throw new CaseError("Accept or reject.");
+    if (b.status === pin.status) throw new CaseError(`This finding is already ${b.status}.`, 409);
+    const event = c.analysis?.story.find((e) => e.id === pin.ref);
+    if (b.status === "accepted" && event?.match && !c.get("link", event.match)?.decision) throw new CaseError("This finding says that two devices are the same. First record that decision: What happened, this event, Show evidence for and against.", 409);
     if (b.status === "rejected" && str(b.review).trim().length < 5) throw new CaseError("Say why it is rejected.");
-    Object.assign(pin, { status: b.status, review: str(b.review, 1000), reviewedAt: new Date().toISOString() });
-    c.custody.add(x.role, `Finding ${b.status}`, "", { finding: pin.title, reason: pin.review });
+    Object.assign(pin, { status: b.status, review: str(b.review, 1000), reviewedAt: new Date().toISOString(), reviewer: c.custody.person });
+    c.custody.add(x.role, b.status === "proposed" ? "Finding taken back for review" : `Finding ${b.status}`, "", { finding: pin.title, id: pin.id, digest: pin.proofs[0]?.proof.digest.slice(0, 16), ...(pin.review ? { reason: pin.review } : {}) });
   }
   if (b.note !== undefined) { need(x.role, ["analysis", "review"], "change a note"); pin.note = str(b.note); if (pin.status === "accepted" && x.role !== "review") pin.status = "proposed"; }
   c.put("pin", pin.id, pin);
   return pin;
 });
-on("DELETE", "/cases/:id/pins/:pin", async (x) => { need(x.role, ["analysis", "review"], "remove a pin"); const c = await openCase(x.p[0]); if (c.get<Pin>("pin", x.p[1])?.status === "accepted") throw new CaseError("Review accepted this finding. Only Review can take it back first."); c.remove("pin", x.p[1]); return { ok: true }; });
+on("DELETE", "/cases/:id/pins/:pin", async (x) => { need(x.role, ["analysis", "review"], "remove a pin"); const c = await openCase(x.p[0]); if (c.get<Pin>("pin", x.p[1])?.status === "accepted") throw new CaseError("Review accepted this finding. Only Review can take it back first."); { const gone = c.get<Pin>("pin", x.p[1]); c.remove("pin", x.p[1]); c.custody.add(x.role, "Pin removed", "", { finding: gone?.title }); } return { ok: true }; });
 on("POST", "/cases/:id/questions", async (x) => { const c = await openCase(x.p[0]), b = await x.body(), id = crypto.randomBytes(6).toString("hex"); if (str(b.text).trim().length < 3) throw new CaseError("Write a question."); const v = { id, text: str(b.text, 1000), by: x.role, at: new Date().toISOString(), answer: "", answeredBy: "", answeredAt: "", filter: "" }; c.put("question", id, v); return v; });
 on("PATCH", "/cases/:id/questions/:qid", async (x) => { need(x.role, ["analysis", "review"], "answer questions"); const c = await openCase(x.p[0]), b = await x.body(), v = c.get("question", x.p[1]); if (!v) throw new CaseError("That question is gone.", 404); const filter = str(b.filter, 4000); if (filter && !(await prove(c, filter)).count) throw new CaseError("Nothing matches that filter, so it does not support the answer."); Object.assign(v, { answer: str(b.answer, 4000), filter, answeredBy: x.role, answeredAt: new Date().toISOString() }); c.put("question", v.id, v); return v; });
 on("POST", "/cases/:id/views", async (x) => { const c = await openCase(x.p[0]), b = await x.body(), id = crypto.randomBytes(5).toString("hex"); if (!str(b.name).trim()) throw new CaseError("Give the view a name."); await c.where(str(b.filter, 4000)); const v = { id, name: str(b.name, 80), screen: b.screen === "explore" ? "explore" : "overview", filter: str(b.filter, 4000), by: x.role, at: new Date().toISOString() }; c.put("view", id, v); return v; });
@@ -250,6 +269,9 @@ const server = http.createServer(async (req, res) => {
       const m = method === req.method ? pattern.exec(url.pathname) : null;
       if (!m) continue;
       const body = async () => { const chunks: Buffer[] = []; let n = 0; for await (const b of req) { n += b.length; if (n > 12e6) throw new CaseError("The request is too large.", 413); chunks.push(b); } try { return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { throw new CaseError("The request is not readable."); } };
+      // There are no logins here. A name that someone gives goes into the custody log as they gave it.
+      const person = decodeURIComponent(String(req.headers["x-person"] ?? "")).replace(/[^\p{L}\p{N} .,'-]/gu, "").trim().slice(0, 60), inCase = /^\/api\/cases\/([^/]+)/.exec(url.pathname)?.[1];
+      if (inCase && cases.has(inCase)) (await cases.get(inCase)!).custody.person = person;
       const r = await run({ req, res, url, role, body, p: m.slice(1).map(decodeURIComponent) });
       if (r !== undefined && !res.headersSent) { res.writeHead(200, { ...HEADERS, "Content-Type": "application/json" }); res.end(JSON.stringify(r)); }
       return;

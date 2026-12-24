@@ -1,15 +1,16 @@
 // Tests on a whole case: filters by both routes, the truth file, the authority lock, tampering, the service.
 // SPDX-License-Identifier: GPL-2.0-or-later
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { Case } from "../server/src/case.ts";
-import { DATA, ROOT } from "../server/src/config.ts";
+import { DATA, engineEnv, ROOT, tool } from "../server/src/config.ts";
 import { readCapture } from "../server/src/pcap.ts";
-import { checkAgain, type Pin } from "../server/src/report.ts";
-import { packetDetail, refsFor, writeMixed } from "../server/src/slices.ts";
+import { filterPart } from "../server/src/engine.ts";
+import { checkAgain, plainFilters } from "../server/src/report.ts";
+import { followStream, packetDetail, refsFor, writeMixed } from "../server/src/slices.ts";
 import { exportRows, packetList } from "../server/src/views.ts";
 import { check } from "./check.ts";
 
@@ -55,6 +56,46 @@ export async function caseTests(id: string, truthFile: string, full: boolean) {
   await check("counts packets like the truth file", () => { for (const i of c.items) if (i.split) assert.equal(i.split.packets, truth.items[i.letter].packets - (truth.cut_off[i.letter] ? 1 : 0), i.letter); });
   await check("duplicate, clock and cut-off file are recognized", () => { assert.equal(c.item("E").duplicateOf, "A"); assert.equal(Number(BigInt(c.item("B").clockOffsetNs)) / 1e9, truth.clock_correction_seconds.B); assert.ok(c.item("C").problems.some((p) => p.kind === "truncated")); });
   await check("corrected times match the truth to the millisecond", async () => { const e = event("webmail"), r = await c.facts.one<{ t: number }>(`SELECT (ts/1000000)::BIGINT t FROM packets WHERE item=${c.names.item("B")} AND num=${e.packets[0]}`); assert.ok(Math.abs(r.t - Date.parse(e.time)) <= 1); });
+
+  await check("the call can be played, in both directions, and is not silence", () => {
+    assert.equal(a.calls[0].streams, 2);
+    const wav = fs.readFileSync(path.join(c.dir, "derived", "objects", a.calls[0].audio)), loud = [0, 0];
+    for (let i = 44; i + 4 <= wav.length; i += 4) { loud[0] = Math.max(loud[0], Math.abs(wav.readInt16LE(i))); loud[1] = Math.max(loud[1], Math.abs(wav.readInt16LE(i + 2))); }
+    assert.ok(loud[0] > 1000 && loud[1] > 1000, String(loud));
+    assert.ok(Math.abs((wav.length - 44) / 4 / 8000 - event("call").seconds) < 1.5);
+  });
+  await check("a followed stream names the right sender and the right amount", async () => {
+    const size = a.files.find((f) => f.sha256 === truth.stolen_file_sha256)!.size;
+    for (const [key, side] of [["ftp-file", "serverBytes"], ["upload", "clientBytes"], ["webmail", "clientBytes"], ["relay-out", "clientBytes"]] as const) {
+      const e = event(key), item = c.names.item(e.item)!, num = (await c.facts.one<{ n: number }>(`SELECT num n FROM packets WHERE item=${item} AND num IN (${e.packets.join()}) AND tcp_len > 1000 ORDER BY num DESC LIMIT 1`)).n;
+      const s: any = await followStream(c, e.item, num, "TCP"), other = side === "clientBytes" ? "serverBytes" : "clientBytes";
+      assert.ok(s[side] >= size && s[side] < size * 1.01, `${key}: ${side} ${s[side]}`);
+      assert.ok(s[other] < 10_000, `${key}: ${other} ${s[other]}`);
+      const conv = await c.facts.one<{ a: string; aport: number }>(`SELECT a, aport FROM convs WHERE conv=(SELECT conv FROM packets WHERE item=${item} AND num=${num})`);
+      assert.equal(s.client, `${conv.a}:${conv.aport}`);
+    }
+  });
+  await check("the upload is recognized as one connection in items A and C", () => { const x = a.links.shared.filter((s) => s.a.item === "A" && s.b.item === "C" && s.sent > 1e6); assert.equal(x.length, 1); assert.ok(Math.abs(x[0].apartMs) < 100); });
+  await check("the clocks of C and D are compared on shared connections", () => { const x = a.links.clocks.find((k) => k.a === "C" && k.b === "D"); assert.ok(x && x.connections >= 1 && Math.abs(x.medianMs) < 100, JSON.stringify(x)); });
+
+  // Against plain Wireshark, on the evidence files themselves -----------------------------------------
+  const plainItems = full ? ["C"] : ["B", "C"];
+  for (const l of plainItems) await check(`tcp.stream and udp.stream in item ${l} are the numbers Wireshark gives`, async () => {
+    const r = spawnSync(tool("tshark"), ["-n", "-r", c.evidencePath(c.item(l)), "-T", "fields", "-E", "occurrence=f", "-e", "frame.number", "-e", "tcp.stream", "-e", "udp.stream"], { env: engineEnv(), encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
+    const ours = new Map((await c.facts.rows<{ num: number; t: number | null; u: number | null }>(`SELECT num, tcp_stream t, udp_stream u FROM packets WHERE item=${c.item(l).id}`)).map((x) => [x.num, `${x.t ?? ""}\t${x.u ?? ""}`]));
+    let wrong = 0, n = 0;
+    for (const line of r.stdout.split(/\r?\n/)) { if (!line) continue; const [num, t, u] = line.split("\t"); n++; if (ours.get(+num) !== `${t}\t${u}`) wrong++; }
+    assert.ok(n > 10_000);
+    assert.equal(wrong, 0, `${wrong} of ${n} differ`);
+  });
+  if (!full) await check("every alert's filter returns the same packets in plain Wireshark", async () => {
+    for (const x of a.alerts) {
+      const { sql } = await c.where(x.proof.filter), by = new Map<string, Set<number>>();
+      for (const p of plainFilters(x.proof.filter)) { const r = await filterPart(c.evidencePath(c.item(p.item)), p.filter === "(every packet)" ? "frame" : p.filter); by.set(p.item, new Set([...(by.get(p.item) ?? []), ...r.rows])); }
+      for (const [letter, theirs] of by) { const ours = await c.facts.numbers(`SELECT num FROM packets WHERE item=${c.item(letter).id} AND (${sql})`); assert.ok(ours.length === theirs.size && ours.every((n) => theirs.has(n)), `${x.title}, item ${letter}: ${ours.length} here, ${theirs.size} in Wireshark`); }
+    }
+    assert.ok(a.alerts.every((x) => plainFilters(x.proof.filter).length), a.alerts.filter((x) => !plainFilters(x.proof.filter).length).map((x) => x.proof.filter).join("\n"));
+  });
 
   // The authority lock ---------------------------------------------------------------------------
   const B = c.item("B"), D = c.item("D"), partBytes = (i: typeof B) => i.split!.parts.map((p) => fs.readFileSync(path.join(c.partDir(i), p.file)));
@@ -102,7 +143,7 @@ export async function caseTests(id: string, truthFile: string, full: boolean) {
       assert.equal(db.by, "database", "the database did not answer this one");
       const [x, y] = [await ids(db.sql), await ids(en.sql)];
       assert.equal(x.length, y.length);
-      assert.deepEqual(x, y);
+      assert.ok(x.every((v, i) => v === y[i]), "the same number, but different packets");
     });
     await check("mixed filters share the work", async () => { const w = await c.where(`wr.item == "A" && ip.ttl == 128 && dns`); assert.equal(w.by, "both"); assert.ok((await ids(w.sql)).length > 10); });
     await check("a wrong filter is refused with the engine's reason", () => assert.rejects(c.where("ip.addr = = 1"), /unexpected|invalid|not/i));
@@ -120,7 +161,17 @@ export async function caseTests(id: string, truthFile: string, full: boolean) {
       fs.writeFileSync(log, original);
       assert.ok(c.custody.verify().ok);
     });
-    await check("rules about roles and reasons hold", () => { assert.throws(() => c.decideSealed("D", true, "I would like to see it", "analysis"), /Only Review/); assert.throws(() => c.decideSealed("D", true, "why", "review"), /reason/); assert.throws(() => c.openHidden("B", "1.1.1.1|2.2.2.2", "a good long reason", "analysis"), /no hidden traffic/); });
+    await check("rules about roles and reasons hold", () => { assert.throws(() => c.decideSealed("D", true, "I would like to see it", "analysis"), /Only Review/); assert.throws(() => c.decideSealed("D", true, "why", "review"), /reason/); assert.throws(() => c.openHidden("B", B.split!.hiddenPairs[0][0], "a good long reason", "analysis"), /Only Review/); assert.throws(() => c.openHidden("B", "1.1.1.1|2.2.2.2", "a good long reason", "review"), /no hidden traffic/); });
+    await check("an analyst can ask, only Review decides, and the log says for whom", () => {
+      const pair = B.split!.hiddenPairs[1][0];
+      c.askToOpen("B", pair, "Same moment as the upload", "analysis");
+      const r = c.item("B").requests.at(-1)!;
+      assert.throws(() => c.answerRequest("B", r.id, true, "fine by me, go on", "analysis"), /Only Review/);
+      c.answerRequest("B", r.id, false, "Not needed for the question", "review");
+      const log = c.custody.read().slice(-2);
+      assert.deepEqual(log.map((e) => e.detail.between), [pair.split("|"), pair.split("|")]);
+      assert.equal(c.item("B").split!.hidden, B.split!.hidden);
+    });
     await check("opening one hidden conversation opens only that one", async () => {
       const [pair, n] = B.split!.hiddenPairs[0], before = B.split!.hidden;
       c.openHidden("B", pair, "Test: this conversation is needed", "review");
@@ -145,7 +196,6 @@ export async function caseTests(id: string, truthFile: string, full: boolean) {
     });
   }
   c.close();
-  void ({} as Pin);
 }
 
 /** Starts the service on the test data and talks to it like a stranger, then like the page. */

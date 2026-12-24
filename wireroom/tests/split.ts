@@ -54,6 +54,11 @@ export async function splitTest(shard = "1/1", limit = 1e9) {
     const original = new Map<string, number>();
     for (const line of fs.readFileSync(j.r.indexFile, "utf8").split("\n")) { const [num, part, seq] = line.split(",").map(Number); original.set(`${part}/${seq}`, num); }
     const info = FIELDS.findIndex((f) => f.field === "_ws.col.info");
+    // Stream numbers are counted again in order of appearance. That has to give Wireshark's own numbers.
+    for (const name of LOCAL) {
+      const at = FIELDS.findIndex((f) => f.field === name), known = new Map<string, number>();
+      for (const line of fs.readFileSync(j.r.indexFile, "utf8").split("\n")) { const [num, part, seq] = line.split(",").map(Number), y = byPart.get(part)?.get(seq); if (!num || !y?.[at] || y[at].includes("\x1f")) continue; const k = `${part}/${y[at]}`; if (!known.has(k)) known.set(k, known.size); y[at] = String(known.get(k)); }
+    }
     const fields: Record<string, number> = {};
     let bad = 0, example = "";
     for (const line of fs.readFileSync(j.r.indexFile, "utf8").split("\n")) {
@@ -63,7 +68,7 @@ export async function splitTest(shard = "1/1", limit = 1e9) {
       // The app's loader puts original packet numbers into such text. Do the same here.
       if (y[info]) y[info] = y[info].replace(new RegExp(LOCAL_REF, "g"), (all, kind, n2) => { const o = original.get(`${part}/${n2}`); return o ? kind + o : all; });
       let hit = false;
-      FIELDS.forEach((f, i) => { if (!LOCAL.has(f.field) && (x[i] ?? "") !== (y[i] ?? "")) { fields[f.field] = (fields[f.field] ?? 0) + 1; hit = true; if (!example) example = `packet ${num} ${f.field}: "${(x[i] ?? "").slice(0, 70)}" | "${(y[i] ?? "").slice(0, 70)}"`; } });
+      FIELDS.forEach((f, i) => { if ((x[i] ?? "") !== (y[i] ?? "")) { fields[f.field] = (fields[f.field] ?? 0) + 1; hit = true; if (!example) example = `packet ${num} ${f.field}: "${(x[i] ?? "").slice(0, 70)}" | "${(y[i] ?? "").slice(0, 70)}"`; } });
       if (hit) bad++;
     }
     if (bad) differ.push({ name: j.name, packets: bad, fields, example }); else same++;

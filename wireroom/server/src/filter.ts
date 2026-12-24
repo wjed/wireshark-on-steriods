@@ -178,6 +178,10 @@ function compare(field: string, op: string, v: Value, names: Names): string {
     if (item === null) throw new FilterError(`There is no evidence item ${v.text}.`);
     return `(item = ${item})`;
   }
+  if (field === "wr.app") {                 // the protocol of the whole conversation, not of one packet
+    if (op !== "==") throw new FilterError("wr.app can only be compared with ==.");
+    return `(conv IN (SELECT conv FROM convs WHERE app = ${quote(v.text)}))`;
+  }
   if (field === "frame.time_epoch" || field === "frame.time" || field === "frame.time_utc") {
     const ns = field === "frame.time_epoch" ? epochNs(v.text) : dateNs(v.text);
     return `(ts ${sqlOp(op)} ${ns})`;
@@ -266,7 +270,7 @@ export function show(n: Node): string {
   }
 }
 
-const OURS = /\bwr\.[a-z]+|\bframe\.number\b/;
+const OURS = /\bwr\.[a-z]+|\bframe\.number\b|\b(tcp|udp)\.stream\b/;
 
 export interface Plan {
   /** SQL for the part the database answers. */
@@ -284,7 +288,7 @@ export function plan(filter: string, names: Names, only?: "engine"): Plan {
   let tree: Node;
   try { tree = parse(text); } catch (e) {
     if (!(e instanceof NotHere)) throw e;
-    if (OURS.test(text)) throw new FilterError("This filter mixes WIREROOM's own fields (wr.*, frame.number) with something only the engine can answer. Join them with && and keep each side simple.");
+    if (OURS.test(text)) throw new FilterError("This filter mixes fields that only the database knows (wr.*, frame.number, tcp.stream, udp.stream) with something only the engine can answer. Join them with && and keep each side simple.");
     return { sql: "true", engine: text, key };
   }
   const parts: Node[] = [];
@@ -298,7 +302,7 @@ export function plan(filter: string, names: Names, only?: "engine"): Plan {
       sql.push(toSql(p, names));
     } catch (e) {
       if (!(e instanceof NotHere)) throw e;
-      if (OURS.test(s)) throw new FilterError(`"${s}" mixes WIREROOM's own fields with something only the engine can answer. Join them with &&.`);
+      if (OURS.test(s)) throw new FilterError(`"${s}" mixes fields that only the database knows (wr.*, frame.number, tcp.stream) with something only the engine can answer. Join the two with &&.`);
       engine.push(s);
     }
   }

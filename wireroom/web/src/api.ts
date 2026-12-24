@@ -7,9 +7,14 @@ export type Role = "field" | "intake" | "analysis" | "review";
 let role: Role = (localStorage.getItem("role") as Role) || "analysis";
 export const setApiRole = (r: Role) => { role = r; localStorage.setItem("role", r); };
 
+let person = localStorage.getItem("person") ?? "";
+export const getPerson = () => person;
+export const setPerson = (p: string) => { person = p; localStorage.setItem("person", p); };
+export const pk = (n: number) => `${(n ?? 0).toLocaleString("en-US")} packet${n === 1 ? "" : "s"}`;
+
 export async function raw(path: string, init: RequestInit = {}): Promise<Response> {
   let r: Response;
-  try { r = await fetch(`/api${path}`, { ...init, headers: { "X-Wireroom": KEY, "X-Role": role, ...(init.headers ?? {}) } }); }
+  try { r = await fetch(`/api${path}`, { ...init, headers: { "X-Wireroom": KEY, "X-Role": role, ...(person ? { "X-Person": encodeURIComponent(person) } : {}), ...(init.headers ?? {}) } }); }
   catch (e) { if ((e as Error).name === "AbortError") throw e; throw new Error("The WIREROOM service is not answering. Is its window still open?"); }
   if (!r.ok) { const b = await r.json().catch(() => ({ error: `The service answered ${r.status}.` })); throw new Error(b.error); }
   return r;
