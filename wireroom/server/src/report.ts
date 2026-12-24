@@ -21,6 +21,12 @@ const when = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T"
 const link = (c: Case, filter: string, label: string) => `<a href="http://127.0.0.1:${PORT}/#/${c.info.id}/explore?filter=${encodeURIComponent(filter)}">${esc(label)}</a>`;
 const ranges = (n: number[]) => { const out: string[] = []; for (let i = 0; i < n.length;) { let j = i; while (n[j + 1] === n[j] + 1) j++; out.push(i === j ? `${n[i]}` : `${n[i]}-${n[j]}`); i = j + 1; } return out; };
 
+/** The report carries its fonts, so that it looks the same on any PC. */
+function fonts() {
+  const face = (family: string, weight: string, file: string) => { const f = path.join(ROOT, "node_modules", file); return fs.existsSync(f) ? `@font-face{font-family:"${family}";font-weight:${weight};src:url(data:font/woff2;base64,${fs.readFileSync(f).toString("base64")}) format("woff2")}` : ""; };
+  return face("Inter Variable", "100 900", "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") + face("Rajdhani", "700", "@fontsource/rajdhani/files/rajdhani-latin-700-normal.woff2") + face("IBM Plex Mono", "400", "@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2");
+}
+
 export async function buildReport(c: Case, role: Role, summary: string): Promise<Report> {
   const all = c.all<Pin>("pin"), pins = all.filter((p) => p.status === "accepted"), a = c.analysis;
   if (!pins.length) throw Object.assign(new Error("Nothing has been accepted yet. Pin a finding and have Review accept it."), { status: 400 });
@@ -53,14 +59,14 @@ export async function buildReport(c: Case, role: Role, summary: string): Promise
   const custody = c.custody.read().map((e) => `<tr><td class="r">${e.seq}</td><td>${esc(e.time.slice(0, 19).replace("T", " "))}</td><td>${esc(ROLES[e.role as Role] ?? e.role)}</td><td>${e.item}</td><td>${esc(e.action)}</td><td class="mono small">${e.hash.slice(0, 16)}</td></tr>`).join("");
   const settings = c.items.find((i) => i.settings)?.settings as any;
   const emblem = fs.readFileSync(path.join(ROOT, "brand", brand.emblem), "utf8").replace(/<\?xml.*?\?>/, "");
-  const css = fs.readFileSync(path.join(ROOT, "brand", "report.css"), "utf8").replaceAll("{{MARKING}}", brand.marking.text).replaceAll("{{MARKBG}}", brand.marking.background).replaceAll("{{DISCLAIMER}}", brand.disclaimer);
+  const css = fonts() + fs.readFileSync(path.join(ROOT, "brand", "report.css"), "utf8").replaceAll("{{MARKING}}", brand.marking.text).replaceAll("{{MARKBG}}", brand.marking.background).replaceAll("{{DISCLAIMER}}", brand.disclaimer);
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(c.info.name)}: report</title><style>${css}</style></head><body>
 <div class="mark">${esc(brand.marking.text)}</div><main>
 <header><div class="emblem">${emblem}</div><div><p class="small">${esc(brand.name)} case report</p><h1>${esc(c.info.name)}</h1><p>${esc(c.info.summary)}</p></div></header>
 <p class="disclaimer">${esc(brand.disclaimer)}</p>
 <table class="meta"><tr><th>Report</th><td>${esc(id)}</td><th>Built</th><td>${when(Date.now())}</td></tr><tr><th>Question</th><td>${esc(c.info.question)}</td><th>Findings</th><td>${pins.length} accepted</td></tr></table>
 <h2>1. Summary</h2>${summary.trim() ? summary.trim().split(/\n+/).map((p) => `<p>${esc(p)}</p>`).join("") : `<ol>${pins.map((p) => `<li>${esc(p.sentence)}</li>`).join("")}</ol>`}
-<h2>2. Timeline</h2>${story.length ? `<table><thead><tr><th style="width:9em">Time (UTC)</th><th>What happened</th><th>Items</th></tr></thead><tbody>${story.map((e) => `<tr><td>${isoNs(e.time).slice(0, 16)}</td><td><b>${esc(e.title)}</b><br>${esc(e.text)}<br><span class="small">${e.proofs.map((x) => link(c, x.proof.filter, `${x.label}: ${count(x.proof.count)} packets`)).join(" &middot; ")}</span></td><td>${e.items.join(", ")}</td></tr>`).join("")}</tbody></table>` : "<p>No pinned finding is part of the timeline.</p>"}
+<h2>2. Timeline</h2>${story.length ? `<table><thead><tr><th style="width:9em">Time (UTC)</th><th>What happened</th><th style="width:4.5em">Items</th></tr></thead><tbody>${story.map((e) => `<tr><td>${isoNs(e.time).slice(0, 16)}</td><td><b>${esc(e.title)}</b><br>${esc(e.text)}<br><span class="small">${e.proofs.map((x) => link(c, x.proof.filter, `${x.label}: ${count(x.proof.count)} packets`)).join(" &middot; ")}</span></td><td>${e.items.join(", ")}</td></tr>`).join("")}</tbody></table>` : "<p>No pinned finding is part of the timeline.</p>"}
 <h2>3. Findings and exhibits</h2>${exhibits.join("")}
 <h2>Appendix A. Evidence</h2><table><thead><tr><th>Item</th><th>Source</th><th>Authority</th><th class="r">Packets</th><th class="r">Sealed</th><th>SHA-256</th></tr></thead><tbody>${items}</tbody></table>${problems ? `<h3>Problems found at intake</h3><ul>${problems}</ul>` : ""}
 <h2>Appendix B. How the results were made</h2><table class="meta"><tr><th>Decoder</th><td>Wireshark engine ${esc(settings?.engine ?? engineVersion())}</td></tr><tr><th>Options</th><td class="mono small">${esc((settings?.options ?? []).join(" "))}</td></tr><tr><th>${esc(brand.name)}</th><td>${esc(JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version)}</td></tr><tr><th>Results made</th><td>${esc(a?.at ?? "")}</td></tr></table>

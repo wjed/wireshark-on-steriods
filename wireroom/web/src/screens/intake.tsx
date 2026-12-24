@@ -29,6 +29,7 @@ function State({ i }: { i: any }) {
   if (i.status === "failed") return <span className="tag serious">{"\u2715"} FAILED</span>;
   if (i.status === "duplicate") return <span className="tag blue">= SAME AS {i.duplicateOf}</span>;
   if (open) return <span className="tag notable">! {open} TO DECIDE</span>;
+  if (i.status === "working" && i.stages.processed) return <span className="tag">DECODED</span>;
   return i.status === "ready" ? <span className="tag ok">{"\u2713"} READY</span> : <span className="tag">{({ expected: "EXPECTED", receiving: "RECEIVING", waiting: "WAITING", working: "PROCESSING" } as any)[i.status]}</span>;
 }
 function Live({ live, receiving, phase, cores }: any) {

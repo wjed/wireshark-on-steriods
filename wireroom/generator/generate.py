@@ -78,6 +78,9 @@ class Case:
         for i, site in enumerate(SITES):
             self.site_ip[site] = f"{prefixes[i % 3]}{215 + i // 3}" if cfg["id"] == "silent-harbor" else f"{prefixes[i % 3]}{180 + i // 3}"
             assert self.site_ip[site] not in taken
+        # Strangers on the internet must not happen to have an address that means something in the story.
+        self.known = {cfg[k]["ip"] for k in ("download", "checkin", "upload", "forward", "mail", "news", "backup", "home")} | set(self.site_ip.values()) | \
+            {cfg["wan"], cfg["updater_ip"], cfg["dns"]["ns"], cfg["call"]["server"], cfg["call"]["media"], "192.0.2.53", "192.0.2.123"}
         self.file = self.make_file()
         self.away = [when(x) for x in cfg["away"]]
         self.truth = []
@@ -522,7 +525,7 @@ class Case:
         for _ in range(int(2600 * self.scale) + 100):
             t = c_from + int((c_to - c_from) * r.random())
             other = Host(f"{r.choice(['192.0.2.', '198.51.100.', '203.0.113.'])}{r.randrange(1, 254)}", self.relay_gw, ttl=r.randrange(40, 60))
-            if other.ip in (relay.ip, home.ip, c["wan"], c["forward"]["ip"]):
+            if other.ip in self.known:
                 continue
             port, sport, seq = r.choice([22, 23, 80, 8080, 3389, 5900]), r.randrange(1024, 65000), r.getrandbits(32)
             self.C.tcp(t, other, relay, sport, port, SYN, seq, 0)
@@ -530,6 +533,8 @@ class Case:
         for _ in range(int(260 * self.scale) + 20):
             t = c_from + int((c_to - c_from) * r.random())
             other = Host(f"198.51.100.{r.randrange(120, 190)}", self.relay_gw, ttl=57)
+            if other.ip in self.known:
+                continue
             size = int(min(r.lognormvariate(10, 1.2), 600_000))
             self.tcp(self.C, t, other, relay, 443, self.tls.session("browser-a", "files.tidewater-relay.example" if c["id"] == "silent-harbor" else c["upload"]["host"],
                      [(C2S, self.noise[:size], 0.05), (S2C, self.noise[:400], 0.05)]))
@@ -599,7 +604,7 @@ def build(case_id, out, scale=1.0, log=print):
              "bystander_packets": len(tags["B"].get("bystander", [])), "stolen_file_sha256": hashlib.sha256(case.file).hexdigest(),
              "cut_off": {"C": True}, "duplicates": {"E": "A"}}
     d = cfg["start"][:10]
-    last = iso(end)[:10]
+    last = iso(end - SECOND)[:10]
     lap = cfg["laptop"]
     visit = cfg["office_visit"]["from"][:10]
     order_end = (dt.date.fromisoformat(visit) + dt.timedelta(days=29)).isoformat()

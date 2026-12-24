@@ -232,7 +232,7 @@ on("POST", "/cases/:id/drafts", async (x) => { need(x.role, ["analysis", "review
 
 const HEADERS = {
   "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "SAMEORIGIN", "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy": "same-origin", "Cross-Origin-Opener-Policy": "same-origin",
-  "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; frame-src blob: 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+  "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src blob:; frame-src blob: 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
 };
 const hosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 
