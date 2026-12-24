@@ -171,4 +171,4 @@ Last full rehearsal: December 23, 2026, evening, with the five files dropped ont
 | Touchpad | Small movements are added up until they make a row (`wheelRows`) | done |
 | Tour | `tour.ts`, with Driver.js (MIT). It points at the real window and opens the real views | done |
 | Front page | `.github/README.md`, so that Wireshark's own README stays as it is | done |
-| Mac | `desktop/mac/main.swift` and `tools/package-mac.mjs`. Built and tested on GitHub's Macs from the branch `mac-build`, which holds nothing but that workflow | see the release |
+| Mac | `desktop/mac/main.swift` and `tools/package-mac.mjs`. Built and tested on GitHub's Macs from the branch `mac-build`, which holds nothing but that workflow | done for Intel: 91 checks passed there. The version for Apple chips is built, and not yet tried. 3D is untested on the Mac, because the test machines have no graphics card |
