@@ -224,6 +224,15 @@ export async function ports(c: Case, letter: string) {
   return { servers: servers.map((ip) => ({ ip, label: label.get(ip)! })), points: rows.map((r) => [r.conv, r.item, r.a, at.get(r.b), r.p, r.t, r.bytes, r.app, r.ok, marks.get(r.conv) ?? -1, names(r.item, r.a)]), alerts: strong.map((x) => ({ id: x.id, title: x.title, severity: x.severity })), t0, t1, total: rows[0]?.total ?? 0, letters: c.items.map((i) => i.letter), ms: Math.round(performance.now() - start) };
 }
 
+const parts = new WeakMap<object, Promise<Map<number, number[]>>>();
+/** The alerts that a conversation is part of. Worked out once for each analysis, then remembered. */
+export async function alertsOf(c: Case, conv: number) {
+  const a = c.analysis; if (!a) return [];
+  let known = parts.get(a);
+  if (!known) parts.set(a, (known = (async () => { const m = new Map<number, number[]>(); for (const [i, x] of a.alerts.entries()) if (x.severity !== "low") for (const v of await c.facts.numbers(`SELECT DISTINCT conv FROM packets WHERE ${(await c.where(x.proof.filter)).sql}`)) m.set(v, [...(m.get(v) ?? []), i]); return m; })()));
+  return ((await known).get(conv) ?? []).slice(0, 2).map((i) => ({ id: a.alerts[i].id, title: a.alerts[i].title }));
+}
+
 /** The packets of one beam: every conversation between the two that began in that slice. */
 export async function beam(c: Case, item: string, a: string, b: string, s: number, slices: number, letter: string) {
   const f = c.facts, i = c.item(item).id, range = await f.one(`SELECT min(t0)::VARCHAR a, max(t1)::VARCHAR b FROM convs WHERE ${letter ? `item=${c.item(letter).id}` : "true"}`), t0 = BigInt(range.a), step = (BigInt(range.b) - t0) / BigInt(slices) + 1n;

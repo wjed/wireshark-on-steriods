@@ -19,7 +19,7 @@ import { coloringRules, statistics } from "./stats.ts";
 import { entities, entityPage, exportRows, findPacket, graph, minimap, overview, packetList, positionOf } from "./views.ts";
 import * as ai from "./ai.ts";
 import { FOLDER as SAMPLES, makeHuge, samples } from "./samples.ts";
-import { exportIndicators, findAnywhere, firstLook, indicatorKinds, indicators, beam, ports, space, sweep } from "./leads.ts";
+import { alertsOf, exportIndicators, findAnywhere, firstLook, indicatorKinds, indicators, beam, ports, space, sweep } from "./leads.ts";
 import { catalog, preview, runFile, runFlow, runRecords, sources } from "./flows.ts";
 import { startZeek, trace, zeekLine, zeekLines, zeekStatus, zeekVersion } from "./zeek.ts";
 
@@ -197,7 +197,7 @@ on("GET", "/cases/:id/minimap", async (x) => minimap(await openCase(x.p[0]), q(x
 on("GET", "/cases/:id/find", async (x) => findPacket(await openCase(x.p[0]), q(x, "filter"), q(x, "how"), q(x, "value").slice(0, 2000), q(x, "from"), q(x, "back") === "1", sortOf(x)));
 on("GET", "/cases/:id/stats/:what", async (x) => statistics(await openCase(x.p[0]), x.p[1], q(x, "filter"), Object.fromEntries(x.url.searchParams)));
 on("GET", "/complete", async (x) => { const s = q(x, "start").toLowerCase(); return [...OWN_FIELDS.filter((f) => f.f.startsWith(s)), ...(await completeField(q(x, "start")))]; });
-on("GET", "/cases/:id/packet/:item/:num", async (x) => packetDetail(await openCase(x.p[0]), x.p[1], Number(x.p[2]) | 0, q(x, "whole") === "1"));
+on("GET", "/cases/:id/packet/:item/:num", async (x) => { const c = await openCase(x.p[0]), d = await packetDetail(c, x.p[1], Number(x.p[2]) | 0, q(x, "whole") === "1"); return { ...d, alerts: await alertsOf(c, d.conv) }; });
 on("GET", "/cases/:id/follow/:item/:num/:kind", async (x) => { if (!/^[A-Z0-9]{2,12}$/i.test(x.p[3])) throw new CaseError("There is no such stream."); return followStream(await openCase(x.p[0]), x.p[1], Number(x.p[2]) | 0, x.p[3]); });
 on("GET", "/cases/:id/check", async (x) => { const c = await openCase(x.p[0]), f = q(x, "filter"); const { plan } = await import("./filter.ts"); const p = plan(f, c.names); const problem = p.engine ? await checkFilter(p.engine) : ""; return { ok: !problem, problem, by: p.engine ? (p.sql === "true" ? "engine" : "both") : "database" }; });
 on("GET", "/cases/:id/first-look", async (x) => firstLook(await openCase(x.p[0])));

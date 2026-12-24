@@ -175,6 +175,15 @@ static void offerFile() {
     view->PostWebMessageAsJson((L"{\"open\":" + jsonText(toOpen) + L"}").c_str());
     toOpen.clear();
 }
+/** Colors of the title bar, given as 0xRRGGBB. */
+static void paintBar(unsigned bg, unsigned fg, bool night) {
+    auto ref = [](unsigned c) { return RGB(c >> 16 & 255, c >> 8 & 255, c & 255); };
+    BOOL dark = night;
+    COLORREF b = ref(bg), f = ref(fg);
+    DwmSetWindowAttribute(window, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
+    DwmSetWindowAttribute(window, 35 /* DWMWA_CAPTION_COLOR */, &b, sizeof b);
+    DwmSetWindowAttribute(window, 36 /* DWMWA_TEXT_COLOR */, &f, sizeof f);
+}
 static void navigate() { if (view && ready) view->Navigate((origin() + L"/").c_str()); }
 static void fit() { if (controller) { RECT r; GetClientRect(window, &r); controller->put_Bounds(r); } }
 
@@ -188,7 +197,7 @@ static void createView() {
             controller = c;
             controller->get_CoreWebView2(&view);
             ComPtr<ICoreWebView2Controller2> c2;
-            if (SUCCEEDED(controller.As(&c2))) c2->put_DefaultBackgroundColor({255, 0x0a, 0x0e, 0x1a});
+            if (SUCCEEDED(controller.As(&c2))) c2->put_DefaultBackgroundColor({255, 0xf0, 0xf0, 0xf0});
             ComPtr<ICoreWebView2Settings> s;
             view->get_Settings(&s);
             s->put_AreDevToolsEnabled(env(L"WIRETRAIL_DEVTOOLS").empty() ? FALSE : TRUE);
@@ -232,6 +241,8 @@ static void createView() {
                 LPWSTR m = nullptr;
                 if (SUCCEEDED(a->TryGetWebMessageAsString(&m)) && m) {
                     if (!wcscmp(m, L"ready")) { shown = true; offerFile(); }
+                    unsigned bg, fg, night;
+                    if (swscanf_s(m, L"bar:%6x:%6x:%u", &bg, &fg, &night) == 3) paintBar(bg, fg, night != 0);
                     if (!wcscmp(m, L"quit")) PostMessageW(window, WM_CLOSE, 0, 0);
                 }
                 CoTaskMemFree(m);
@@ -281,7 +292,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         RECT r;
         GetClientRect(h, &r);
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(179, 188, 201));
+        SetTextColor(dc, RGB(70, 70, 70));
         HFONT f = CreateFontW(-MulDiv(15, GetDpiForWindow(h), 72), 0, 0, 0, FW_NORMAL, 0, 0, 0, 0, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         auto old = SelectObject(dc, f);
         DrawTextW(dc, L"Starting " APP_NAME L"...", -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -338,16 +349,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     c.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
     c.hIconSm = (HICON)LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
     c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    c.hbrBackground = CreateSolidBrush(RGB(0x0a, 0x0e, 0x1a));
+    c.hbrBackground = CreateSolidBrush(RGB(0xf0, 0xf0, 0xf0));
     c.lpszClassName = CLASS;
     RegisterClassExW(&c);
     UINT dpi = GetDpiForSystem();
     window = CreateWindowExW(0, CLASS, NAME, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(1600, dpi, 96), MulDiv(980, dpi, 96), nullptr, nullptr, instance, nullptr);
-    BOOL dark = TRUE;
-    DwmSetWindowAttribute(window, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
-    COLORREF bar = RGB(0x14, 0x1c, 0x38), white = RGB(255, 255, 255);
-    DwmSetWindowAttribute(window, 35 /* DWMWA_CAPTION_COLOR */, &bar, sizeof bar);
-    DwmSetWindowAttribute(window, 36 /* DWMWA_TEXT_COLOR */, &white, sizeof white);
+    paintBar(0xffffff, 0x000000, false);          // the page says what it should be as soon as it is there
     WINDOWPLACEMENT p{};
     std::ifstream saved(own / L"window.dat", std::ios::binary);
     if (saved.read((char*)&p, sizeof p) && p.length == sizeof p && MonitorFromRect(&p.rcNormalPosition, MONITOR_DEFAULTTONULL)) {

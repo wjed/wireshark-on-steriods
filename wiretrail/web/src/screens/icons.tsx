@@ -1,4 +1,4 @@
-// Toolbar icons, drawn for Wiretrail in the order and meaning Wireshark users know. SPDX-License-Identifier: GPL-2.0-or-later
+// The toolbar uses Wireshark's own pictures (../stock). The small line icons were drawn for Wiretrail. SPDX-License-Identifier: GPL-2.0-or-later
 import { allCommands, command, run, useCommandList } from "../commands.ts";
 // Each icon is a list of strokes: color, path, and "f" for a filled shape. b blue, c cyan, g green, y amber, r red, p violet, w light.
 type Stroke = [color: string, path: string, fill?: "f"];
@@ -11,6 +11,7 @@ const P: Record<string, Stroke[]> = {
   zeek: [["p", "M3 3h10 M3 6.300h10 M3 9.600h7 M3 13h5"]], pipe: [["w", "M1 8h3 M12 8h3"], ["p", "M4 4h8v8H4z"], ["c", "M6.500 6.500l3 1.500-3 1.500z", "f"]], trace: [["b", "M2.500 2.500h3.500v3.500H2.500z", "f"], ["g", "M10 10h3.500v3.500H10z", "f"], ["w", "M6 4.300h5.700V10"]], mark: [["b", "M4 1.500h8v13l-4-3.500-4 3.500z", "f"]], clear: [["w", "M4 4l8 8 M12 4l-8 8"]], apply: [["w", "M2.500 8H13 M9 3.500L13.500 8 9 12.500"]], plus: [["w", "M8 3v10 M3 8h10"]],
 };
 export const Icon = ({ name }: { name: string }) => <svg className="ic" viewBox="0 0 16 16" aria-hidden>{P[name].map(([c, d, f], i) => <path key={i} d={d} className={`i-${c} ${f ? "i-f" : ""}`} />)}</svg>;
+const STOCK = import.meta.glob("../stock/*.png", { eager: true, import: "default", query: "?url" }) as Record<string, string>;
 let names: Map<string, { label: string; keys?: string }> | null = null;
 export function Tool({ id, icon, text }: { id: string; icon: string; text?: string }) {
   useCommandList();
@@ -18,5 +19,5 @@ export function Tool({ id, icon, text }: { id: string; icon: string; text?: stri
   const c = command(id), n = names.get(id);
   if (!c && id.startsWith("transform.")) return null;
   const label = (n?.label ?? text ?? id).replace("\u2026", "");
-  return <button className="tool" aria-label={label} aria-pressed={c?.on} aria-disabled={c?.off || undefined} title={`${label}${n?.keys ? ` (${n.keys})` : ""}${c?.off && c.why ? `\n${c.why}` : ""}`} onMouseDown={(e) => e.preventDefault()} onClick={() => run(id)}><Icon name={icon} />{text && <span>{text}</span>}</button>;
+  return <button className="tool" aria-label={label} aria-pressed={c?.on} aria-disabled={c?.off || undefined} title={`${label}${n?.keys ? ` (${n.keys})` : ""}${c?.off && c.why ? `\n${c.why}` : ""}`} onMouseDown={(e) => e.preventDefault()} onClick={() => run(id)}>{STOCK[`../stock/${icon}.png`] ? <img src={STOCK[`../stock/${icon}.png`]} alt="" draggable={false} className={/^(edit-find|zoom)/.test(icon) ? "line" : undefined} /> : <Icon name={icon} />}{text && <span>{text}</span>}</button>;
 }

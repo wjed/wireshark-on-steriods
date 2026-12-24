@@ -11,6 +11,8 @@ import { FloatWindow, MenuBar, Palette, type Win } from "./menus.tsx";
 import { Assistant } from "./screens/assistant.tsx";
 import { OpenDialog, type Local } from "./screens/open.tsx";
 import { Empty, Modal } from "./ui.tsx";
+import { Icon } from "./screens/icons.tsx";
+import { setTheme, theme, THEMES, type Theme } from "./theme.ts";
 import { Board } from "./screens/board.tsx";
 import { Intake } from "./screens/intake.tsx";
 import { Story } from "./screens/story.tsx";
@@ -37,6 +39,7 @@ const SCREENS: [id: string, label: string, view: (() => React.ReactNode) | null,
 const MORE: [string, string, () => React.ReactNode][] = [["compare", "Old way, new way", Compare], ["about", "About", About]];
 
 function App({ boot }: { boot: any }) {
+  const [look, setLook] = useState<Theme>(theme()), dress = (t: Theme) => { setTheme(t); setLook(t); };
   const route = useRoute(), [role, setRoleState] = useState<Role>((localStorage.getItem("role") as Role) || "analysis"), [cases, setCases] = useState<any[] | null>(null);
   const [toast, setToast] = useState<{ text: string; bad: boolean } | null>(null), [open, setOpen] = useState(false), [opening, setOpening] = useState<File[] | null>(null), [local, setLocal] = useState<Local | null>(null), [palette, setPalette] = useState(false), [anywhere, setAnywhere] = useState(false), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [wins, setWins] = useState<(Win & { z: number; n: number })[]>([]), z = useRef(30);
@@ -55,6 +58,8 @@ function App({ boot }: { boot: any }) {
   const shell = (window as any).chrome?.webview;
   useEffect(() => { if (!shell) return; const f = (e: any) => { if (e.data?.open) void get(`/local-file?${qs({ path: e.data.open })}`).then((x) => setLocal({ ...x, path: e.data.open }), (x) => say(x.message, true)); }; shell.addEventListener("message", f); shell.postMessage("ready"); return () => shell.removeEventListener("message", f); }, []);
   const screen = (id: string) => ({ run: () => go(id) });
+  const packetsHome = () => { location.hash = packets.current; };
+  useCommands(Object.fromEntries(THEMES.map(([k]) => [`theme.${k}`, { run: () => dress(k), on: look === k }])));
   useCommands({
     "file.open": { run: () => setOpening([]) }, ...(shell ? { "file.quit": { run: () => shell.postMessage("quit") } } : {}), "file.case": { run: () => setOpen(true) }, "file.add": { run: () => { setRole("intake"); go("intake"); } }, "file.objects": { run: () => go("entities", { kind: "file" }), off: !c.data }, palette: { run: () => setPalette(true) },
     "transform.pipeline": screen("pipeline"), ...(boot.zeek ? { "transform.zeek": screen("zeek") } : {}),
@@ -63,7 +68,7 @@ function App({ boot }: { boot: any }) {
     "help.keys": { run: () => win({ id: "keys", title: "Keyboard Shortcuts", w: 620, h: 620, body: <Keys /> }) }, "help.compare": screen("compare"), "help.about": screen("about"),
   });
   useEffect(() => {
-    const f = (e: KeyboardEvent) => { if (document.querySelector(".modal")) return; const id = commandFor(e); if (id && command(id)) { e.preventDefault(); run(id); } };
+    const f = (e: KeyboardEvent) => { if (document.querySelector(".modal")) return; const id = commandFor(e); if (id && command(id)) { e.preventDefault(); run(id); } else if (e.key === "Escape" && !/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName) && document.querySelector(".sheet") && !document.querySelector(".win,.menu")) setTimeout(() => { if (!e.defaultPrevented) document.querySelector<HTMLElement>(".sheet>header .shut")?.click(); }, 0); };
     const over = (e: DragEvent) => e.preventDefault(), drop = (e: DragEvent) => { if (e.defaultPrevented) return; e.preventDefault(); if (e.dataTransfer?.files.length) setOpening([...e.dataTransfer.files]); };
     addEventListener("keydown", f); addEventListener("dragover", over); addEventListener("drop", drop);
     return () => { removeEventListener("keydown", f); removeEventListener("dragover", over); removeEventListener("drop", drop); };
@@ -71,7 +76,6 @@ function App({ boot }: { boot: any }) {
   const packets = useRef(href(caseId, "explore"));
   if (route.screen === "explore") packets.current = location.hash; else if (!packets.current.startsWith(`#/${caseId}/`)) packets.current = href(caseId, "explore");
   const { brand } = boot, all = [...SCREENS, ...MORE], Screen = all.find((x) => x[0] === route.screen)?.[2];
-  const badge: Record<string, number> = c.data ? { alerts: c.data.analysis?.alerts.filter((a: any) => a.severity === "serious").length ?? 0, casefile: c.data.pins.filter((p: any) => p.status === "proposed").length, intake: c.data.items.flatMap((i: any) => i.problems).filter((p: any) => p.state === "open").length + c.data.items.flatMap((i: any) => i.requests ?? []).filter((r: any) => r.status === "open").length, board: c.data.questions.filter((x: any) => !x.answer).length } : {};
   const label = (x: any) => `${x.name}${x.deliveryFolder && !x.demo ? `, practice run ${/-live-(\d+)$/.exec(x.id)?.[1] ?? 1}` : ""}`;
   document.title = c.data ? `${c.data.info.name} | ${all.find((x) => x[0] === route.screen)?.[1] ?? ""} | ${brand.name}` : brand.name;
   const mark = { background: brand.marking.background, color: brand.marking.color }, on = route.screen === "explore";
@@ -79,13 +83,13 @@ function App({ boot }: { boot: any }) {
   const quickOpen = async (path: string, body: object) => { const before = getRole(); try { setApiRole("intake"); const c = await send("POST", path, body); setApiRole(before); await loadCases(); location.hash = href(c.id, "explore"); return c; } finally { setApiRole(before); } };
   useCommands({ ...Object.fromEntries(boot.samples.map((s: any) => [`sample.${s.file}`, { run: async () => { await quickOpen("/samples", { files: [s.file] }); say(s.look); } }])), "sample.huge": { run: () => win({ id: "huge", title: "Make a Huge Test Capture", w: 560, h: 330, body: <Huge open={async (m) => { await quickOpen("/samples/huge", { millions: m }); shut("huge"); }} /> }) } });
   useCommands(Object.fromEntries((cases ?? []).map((x) => [`recent.${x.id}`, { run: () => { location.hash = href(x.id, "explore"); }, on: x.id === caseId }])));
+  const serious = c.data?.analysis?.alerts.filter((a: any) => a.severity === "serious").length ?? 0;
+  // Who does something matters only where evidence is received, handed over or judged.
+  const who = <><input aria-label="Your name" title="Goes into the custody log as you type it. This demonstration has no logins." placeholder="Your name" defaultValue={getPerson()} onChange={(e) => setPerson(e.target.value)} style={{ width: 120 }} /><select aria-label="Role" title="What you may do depends on your role" value={role} onChange={(e) => setRole(e.target.value as Role)}>{Object.entries(boot.roles).map(([k, v]) => <option key={k} value={k}>{v as string}</option>)}</select></>;
   return <Ctx.Provider value={{ win, shut, boot, data: c.data, caseId, role, setRole, reload: c.reload, live: c.live, receiving: c.receiving, say, go }}><div className="app">
     <div className="mark" style={mark}>{brand.marking.text}</div>
-    <div className="top"><a className="brand" href={caseId ? href(caseId, "explore") : "#/"} title={brand.tagline}><span dangerouslySetInnerHTML={{ __html: boot.emblem }} /></a><MenuBar menus={bar} /><span className="title ell" title={c.data ? label(c.data.info) : undefined}>{c.data ? label(c.data.info) : ""}</span><span className="grow" />
-      {c.data && c.data.phase !== "idle" && <span className="tag busy">{c.data.phase === "working" ? "Processing" : "Analyzing"}</span>}
-      <button className="btn small quiet" title="Find an address, a name, a file or a login anywhere in the case (Ctrl+Shift+F)" onClick={() => setAnywhere(true)}>Find anywhere</button><button className="btn small quiet" title="Find any command" onClick={() => setPalette(true)}aria-label="Commands"><kbd>Ctrl+K</kbd></button><input aria-label="Your name" title="Goes into the custody log as you type it. This demonstration has no logins." placeholder="Your name" defaultValue={getPerson()} onChange={(e) => setPerson(e.target.value)} style={{ width: 92 }} /><select aria-label="Role" title="What you may do depends on your role" value={role} onChange={(e) => setRole(e.target.value as Role)}>{Object.entries(boot.roles).map(([k, v]) => <option key={k} value={k}>{v as string}</option>)}</select></div>
-    <nav aria-label="Views">{SCREENS.filter((x) => x[0] !== "zeek" || boot.zeek).map(([id, text, , group], i) => <span key={id} style={{ display: "contents" }}>{i > 0 && SCREENS.filter((x) => x[0] !== "zeek" || boot.zeek)[i - 1][3] !== group && <i />}<a href={id === "explore" ? packets.current : href(caseId, id)} aria-current={route.screen === id ? "page" : undefined}>{text}{badge[id] ? <span className={`tag ${id === "alerts" ? "serious" : ""}`}>{badge[id]}</span> : null}</a></span>)}</nav>
-    <main className={["explore", "graph", "zeek", "pipeline", "trace", "space"].includes(route.screen) ? "full" : ""}>{c.error ? <div className="error">{c.error}</div> : c.data ? <><Explore key={caseId} active={on} onOpen={(f) => setOpening(f ?? [])} />{!on && Screen && <Screen key={`${caseId}/${route.screen}`} />}</> : <Empty>{cases && !cases.length ? <Welcome samples={boot.samples} open={() => setOpening([])} start={() => setOpen(true)} /> : "Loading..."}</Empty>}</main>
+    <div className="top"><MenuBar menus={bar} badges={{ Insights: { n: serious, title: `${serious} serious alert${serious === 1 ? "" : "s"}` } }} /><span className="title ell" title={c.data ? label(c.data.info) : undefined}>{c.data ? label(c.data.info) : ""}</span><span className="grow" />{c.data && c.data.phase !== "idle" && <span className="tag busy">{c.data.phase === "working" ? "Processing" : "Analyzing"}</span>}</div>
+    <main className="full">{c.error ? <div className="error">{c.error}</div> : c.data ? <><Explore key={caseId} onOpen={(f) => setOpening(f ?? [])} />{!on && Screen && <section className={`sheet s-${route.screen}`} role="dialog" aria-label={all.find((x) => x[0] === route.screen)?.[1]}><header><b>{all.find((x) => x[0] === route.screen)?.[1]}</b><span className="grow" />{["board", "intake", "casefile"].includes(route.screen) && who}<button className="shut" aria-label="Back to the packets" title="Back to the packets (Esc)" onClick={packetsHome}><Icon name="clear" /></button></header><div className={`sheetbody ${["graph", "zeek", "pipeline", "trace", "space"].includes(route.screen) ? "full" : ""}`}><Screen key={`${caseId}/${route.screen}/${look}`} /></div></section>}</> : <Empty>{cases && !cases.length ? <Welcome samples={boot.samples} open={() => setOpening([])} start={() => setOpen(true)} /> : "Loading..."}</Empty>}</main>
     <div className="mark foot" style={mark}>{brand.marking.text}<small>{quick ? brand.disclaimer.replace(/ ?Synthetic data\.?/, "") : brand.disclaimer}</small></div>
     {wins.map((w) => <FloatWindow key={`${w.id}/${w.n}`} win={w} z={w.z} close={() => shut(w.id)} front={() => { if (w.z !== z.current) front(w.id); }} />)}
     {toast && <div className={`toast ${toast.bad ? "bad" : ""}`} role="status">{toast.text}</div>}{palette && <Palette close={() => setPalette(false)} />}{anywhere && <Anywhere close={() => setAnywhere(false)} />}{(opening || local) && <OpenDialog key={local?.path} files={opening ?? []} local={local ?? undefined} onClose={() => { setOpening(null); setLocal(null); }} opened={async (id) => { await loadCases(); setOpening(null); setLocal(null); location.hash = href(id, "explore"); }} />}{open && <NewCase cases={cases} removed={async (id) => { await loadCases(); if (id === caseId) location.hash = "#/"; }} onClose={() => { setApiRole(role); setOpen(false); }} done={async (id) => { await loadCases(); setRole("intake"); location.hash = href(id, "intake"); setOpen(false); }} />}
@@ -107,5 +111,6 @@ function NewCase({ onClose, done, cases, removed }: { onClose: () => void; done:
     <label className="f">Name<input value={f.name} onChange={(e) => set({ ...f, name: e.target.value })} /></label><label className="f">What is it about?<input value={f.summary} onChange={(e) => set({ ...f, summary: e.target.value })} /></label><label className="f">The question to answer<input value={f.question} onChange={(e) => set({ ...f, question: e.target.value })} /></label><div className="row"><button className="btn main" disabled={f.name.trim().length < 3} onClick={() => make(f)}>Open case</button></div></div></Modal>;
 }
 
+setTheme(theme());
 const root = createRoot(document.getElementById("root")!);
 get("/boot").then((boot) => root.render(<App boot={boot} />), (e) => root.render(<div className="error" style={{ margin: 40 }}>{e.message}</div>));

@@ -6,7 +6,7 @@ Everything on screen is computed from the capture files. If someone asks "where 
 
 ## 1. It is Wireshark (60 seconds)
 
-1. "This is Wireshark's window. Same menus, same keys, and the same colors at night. (**Profile**, at the bottom right, brings the classic ones back.) But this list is four captures at once, two million packets."
+1. "This is Wireshark's window. Same menus, same keys, same colors. (**Theme**, at the bottom right, has a dark one.) But this list is four captures at once, two million packets."
 2. Type `tls.handshake.ext` in the filter, take the field with Tab, press Enter. Look at the time in the status bar.
 3. Click a packet. Open **Transport Layer Security** in the details. Click a field, and its bytes light up. Right-click it, **Apply as Column**.
 4. Right-click a packet, **Follow**, **TCP Stream**. Close it with Esc.

@@ -128,3 +128,13 @@ Last full rehearsal: December 23, 2026, evening, with the five files dropped ont
 | Closer to Wireshark | Its fonts, toolbar order, filter bar with bookmark, clear and apply inside, status bar with file and profile, Resize Columns | done |
 | Plain words | One sentence above the details says what the packet does, built only from what the decoder reports | done, `web/src/plain.ts` |
 | 3D | Glow, camera flights, moving traffic, focus on one address, search, color by item, and the Ports view | done |
+
+## Round six: Wireshark first
+
+| What | Done when | State |
+|---|---|---|
+| No tabs | The packet window is the app. Every other screen is a window over it (`.sheet` in main.tsx), Esc returns, and the list behind it stays as it was | done |
+| One added menu | **Insights**. Everything else went into Wireshark's own menus: Tools, and File, Case | done |
+| Insights in ordinary places | The packet details name the alert a packet belongs to (`alertsOf` in leads.ts). Right-click, Insights: who is it? | done |
+| Wireshark's colors are the default | Taken from `resources/themes/wireshark/theme.jsonc`. Toolbar pictures from `doc/wsug_src/images/toolbar`, without the fin | done |
+| Themes | All colors are variables in `style.css`, one block for each theme. `theme.ts` lists them. Midnight is black and charcoal now | done |

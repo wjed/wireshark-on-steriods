@@ -22,6 +22,8 @@ On the PC it was written on, a capture of 6 million packets (3.3 GB) could be se
 
 ## What it does
 
+The window is Wireshark's: the same menus, toolbar, colors and keys. What Wireshark does not have opens as a window over the packets, and Esc closes it. It is in one added menu, **Insights**, with a red number for serious alerts. Zeek, the pipeline and the trace are in **Tools**, the case is in **File, Case**. A packet that belongs to an alert says so above its details. **Theme**, at the bottom right, offers Midnight and Deep Blue.
+
 | | |
 |---|---|
 | **Case board** | Where each piece of evidence is, who has it, what was found in plain words, and questions to the analyst |

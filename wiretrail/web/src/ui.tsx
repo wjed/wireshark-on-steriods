@@ -1,10 +1,11 @@
 // Pieces the screens share.
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { css } from "./theme.ts";
 import { href, pk, send, useShared } from "./api.ts";
 
 /** One color per evidence item, always with the letter, and always the same one. */
-export function itemColor(boot: any, letter: string) { return boot.brand.charts[(letter.charCodeAt(0) - 65) % boot.brand.charts.length]; }
+export function itemColor(boot: any, letter: string) { void boot; return css(`c${((letter.charCodeAt(0) - 65) % 5) + 1}`); }
 export function ItemTag({ letter }: { letter: string }) { const { boot, data } = useShared(); const i = data?.items.find((x: any) => x.letter === letter); return <span className="item" style={{ borderColor: itemColor(boot, letter) }} title={i ? `Evidence item ${letter}: ${i.title}` : letter}>{letter}</span>; }
 const MARKS = { serious: "\u25B2", notable: "\u25C6", low: "\u25CB" } as Record<string, string>;
 export function Severity({ level }: { level: string }) { return <span className={`tag ${level}`}>{MARKS[level]} {level[0].toUpperCase() + level.slice(1)}</span>; }
