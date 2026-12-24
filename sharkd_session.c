@@ -390,6 +390,7 @@ json_prep(char* buf, const jsmntok_t* tokens, int count)
         {"method",     "setconf",        1, JSMN_STRING,       SHARKD_JSON_STRING,   SHARKD_OPTIONAL},
         {"method",     "status",         1, JSMN_STRING,       SHARKD_JSON_STRING,   SHARKD_OPTIONAL},
         {"method",     "tap",            1, JSMN_STRING,       SHARKD_JSON_STRING,   SHARKD_OPTIONAL},
+        {"method",     "values",         1, JSMN_STRING,       SHARKD_JSON_STRING,   SHARKD_OPTIONAL},
 
         // Parameters and their method context
         {"check",      "field",          2, JSMN_STRING,       SHARKD_JSON_STRING,   SHARKD_OPTIONAL},
@@ -473,6 +474,10 @@ json_prep(char* buf, const jsmntok_t* tokens, int count)
         {"tap",        "tap13",          2, JSMN_STRING,       SHARKD_JSON_STRING,   SHARKD_OPTIONAL},
         {"tap",        "tap14",          2, JSMN_STRING,       SHARKD_JSON_STRING,   SHARKD_OPTIONAL},
         {"tap",        "tap15",          2, JSMN_STRING,       SHARKD_JSON_STRING,   SHARKD_OPTIONAL},
+        {"values",     "fields",         2, JSMN_STRING,       SHARKD_JSON_STRING,   SHARKD_MANDATORY},
+        {"values",     "filter",         2, JSMN_STRING,       SHARKD_JSON_STRING,   SHARKD_OPTIONAL},
+        {"values",     "first",          2, JSMN_PRIMITIVE,    SHARKD_JSON_UINTEGER, SHARKD_OPTIONAL},
+        {"values",     "limit",          2, JSMN_PRIMITIVE,    SHARKD_JSON_UINTEGER, SHARKD_OPTIONAL},
         {"tap",        "filter",         2, JSMN_STRING,       SHARKD_JSON_STRING,   SHARKD_OPTIONAL},
 
         // End of the name_array
@@ -4871,6 +4876,179 @@ cleanup:
     }
 }
 
+/* The most fields one values request can ask for. */
+#define SHARKD_MAX_VALUE_FIELDS 256
+
+struct sharkd_values
+{
+    unsigned  num_fields;
+    int      *hfids;       /* the newest field registered under each name */
+};
+
+static void
+sharkd_session_process_values_cb(uint32_t framenum, epan_dissect_t *edt, void *data)
+{
+    const struct sharkd_values *values = (const struct sharkd_values *) data;
+
+    json_dumper_begin_array(&dumper);
+    sharkd_json_value_anyf(NULL, "%u", framenum);
+
+    for (unsigned i = 0; i < values->num_fields; i++)
+    {
+        char *first = NULL;
+        bool many = false;
+
+        /* Several fields can be registered under one name. */
+        for (int hfid = values->hfids[i]; hfid != -1; hfid = proto_registrar_get_nth(hfid)->same_name_prev_id)
+        {
+            GPtrArray *finfos = proto_get_finfo_ptr_array(edt->tree, hfid);
+
+            for (unsigned k = 0; finfos != NULL && k < finfos->len; k++)
+            {
+                char *str = get_node_field_value((field_info *) g_ptr_array_index(finfos, k), edt);
+
+                if (str == NULL)
+                    continue;
+
+                if (first == NULL && !many)
+                {
+                    first = str;
+                    continue;
+                }
+
+                if (!many)
+                {
+                    many = true;
+                    json_dumper_begin_array(&dumper);
+                    sharkd_json_value_string(NULL, first);
+                    g_free(first);
+                    first = NULL;
+                }
+                sharkd_json_value_string(NULL, str);
+                g_free(str);
+            }
+        }
+
+        if (many)
+        {
+            json_dumper_end_array(&dumper);
+        }
+        else if (first != NULL)
+        {
+            sharkd_json_value_string(NULL, first);
+            g_free(first);
+        }
+        else
+        {
+            sharkd_json_value_anyf(NULL, "null");
+        }
+    }
+
+    json_dumper_end_array(&dumper);
+}
+
+/**
+ * sharkd_session_process_values()
+ *
+ * Process values request - the values of chosen fields for every frame, in a compact form.
+ *
+ * Input:
+ *   (m) fields - field names, separated by commas, for example "ip.src,ip.dst,dns.qry.name"
+ *   (o) filter - only frames that match this display filter
+ *   (o) first  - number of the first frame to look at, if not specified: 1
+ *   (o) limit  - the most frames to report, if not specified: all
+ *
+ * Output object with attributes:
+ *   (m) rows - array of frames. Each is an array:
+ *             [0] - frame number,
+ *             [1] - value of the first field, and so on, in the order asked for.
+ *             A value is a string, in the format of "tshark -T fields". It is null if the
+ *             frame does not have the field, and an array of strings if it has it more than once.
+ *   (o) next - number of the frame to continue with, if the limit was reached
+ */
+static void
+sharkd_session_process_values(char *buf, const jsmntok_t *tokens, int count)
+{
+    const char *tok_fields = json_find_attr(buf, tokens, count, "fields");
+    const char *tok_filter = json_find_attr(buf, tokens, count, "filter");
+    const char *tok_first  = json_find_attr(buf, tokens, count, "first");
+    const char *tok_limit  = json_find_attr(buf, tokens, count, "limit");
+    const uint8_t *filter_data = NULL;
+    struct sharkd_values values;
+    uint32_t first = 1, limit = 0, next;
+    GArray *hfids;
+    char **names;
+
+    if (tok_first && !ws_strtou32(tok_first, NULL, &first))
+        return;
+
+    if (tok_limit && !ws_strtou32(tok_limit, NULL, &limit))
+        return;
+
+    names = g_strsplit(tok_fields, ",", SHARKD_MAX_VALUE_FIELDS + 1);
+    values.num_fields = g_strv_length(names);
+    if (values.num_fields == 0 || values.num_fields > SHARKD_MAX_VALUE_FIELDS)
+    {
+        sharkd_json_error(
+                rpcid, -14001, NULL,
+                "The number of fields has to be between 1 and %d", SHARKD_MAX_VALUE_FIELDS
+                );
+        g_strfreev(names);
+        return;
+    }
+
+    hfids = g_array_new(FALSE, FALSE, sizeof(int));
+    values.hfids = g_new(int, values.num_fields);
+    for (unsigned i = 0; i < values.num_fields; i++)
+    {
+        const header_field_info *hfinfo = proto_registrar_get_byname(g_strstrip(names[i]));
+
+        if (!hfinfo)
+        {
+            sharkd_json_error(
+                    rpcid, -14002, NULL,
+                    "Field %u is not known", i + 1
+                    );
+            goto cleanup;
+        }
+
+        /* The registrar returns any field of that name. Go to the newest, then back through all. */
+        while (hfinfo->same_name_next)
+            hfinfo = hfinfo->same_name_next;
+        values.hfids[i] = hfinfo->id;
+        for (int hfid = hfinfo->id; hfid != -1; hfid = proto_registrar_get_nth(hfid)->same_name_prev_id)
+            g_array_append_val(hfids, hfid);
+    }
+
+    if (tok_filter)
+    {
+        const struct sharkd_filter_item *filter_item = sharkd_session_filter_data(tok_filter);
+
+        if (!filter_item)
+        {
+            sharkd_json_error(
+                    rpcid, -14003, NULL,
+                    "Filter expression invalid"
+                    );
+            goto cleanup;
+        }
+        filter_data = filter_item->filtered;
+    }
+
+    sharkd_json_result_prologue(rpcid);
+    sharkd_json_array_open("rows");
+    next = sharkd_get_field_values(hfids, filter_data, first, limit, sharkd_session_process_values_cb, &values);
+    sharkd_json_array_close();
+    if (next)
+        sharkd_json_value_anyf("next", "%u", next);
+    sharkd_json_result_epilogue();
+
+cleanup:
+    g_array_free(hfids, TRUE);
+    g_free(values.hfids);
+    g_strfreev(names);
+}
+
 /**
  * sharkd_session_process_intervals()
  *
@@ -6188,6 +6366,8 @@ sharkd_session_process(char *buf, const jsmntok_t *tokens, int count)
             sharkd_session_process_iograph(buf, tokens, count);
         else if (!strcmp(tok_method, "intervals"))
             sharkd_session_process_intervals(buf, tokens, count);
+        else if (!strcmp(tok_method, "values"))
+            sharkd_session_process_values(buf, tokens, count);
         else if (!strcmp(tok_method, "frame"))
             sharkd_session_process_frame(buf, tokens, count);
         else if (!strcmp(tok_method, "setcomment"))

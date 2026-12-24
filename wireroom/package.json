@@ -11,7 +11,8 @@
     "start": "node dist/server.mjs",
     "demo": "node dist/cli.mjs demo",
     "typecheck": "tsc --noEmit",
-    "test": "node dist/tests.mjs"
+    "measure": "node --no-warnings dist/cli.mjs measure",
+    "test": "node --no-warnings dist/tests.mjs unit"
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.2",

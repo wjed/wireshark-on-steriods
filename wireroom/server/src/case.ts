@@ -48,7 +48,7 @@ export class CaseError extends Error { constructor(message: string, readonly sta
 const now = () => new Date().toISOString();
 const nsOf = (iso: string) => String(BigInt(Date.parse(iso)) * 1_000_000n);
 
-export interface CaseInfo { id: string; name: string; summary: string; question: string; created: string; deliveryFolder?: string; demo?: boolean }
+export interface CaseInfo { id: string; name: string; summary: string; question: string; created: string; deliveryFolder?: string; demo?: boolean; first?: boolean }
 
 export class Case extends EventEmitter {
   readonly dir: string;

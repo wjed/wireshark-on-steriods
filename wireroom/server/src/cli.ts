@@ -4,15 +4,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Case } from "./case.ts";
-import { DATA } from "./config.ts";
-import { stopEngines } from "./engine.ts";
+import { DATA, ROOT } from "./config.ts";
+import { setMemoryLimit, sharkd, stopEngines } from "./engine.ts";
+import { packetDetail } from "./slices.ts";
+import { packetList } from "./views.ts";
 
 /** Runs a delivery folder through the same pipeline the app uses. */
 export async function takeIn(folder: string, id: string, opts: { decide?: boolean; log?: (s: string) => void } = {}): Promise<Case> {
   const log = opts.log ?? console.log;
   const sheet = JSON.parse(fs.readFileSync(path.join(folder, "case.json"), "utf8"));
   fs.rmSync(path.join(DATA, "cases", id), { recursive: true, force: true });
-  const c = await Case.open(id, { id, name: sheet.name, summary: sheet.summary, question: sheet.question, created: new Date().toISOString(), deliveryFolder: folder, demo: true });
+  const c = await Case.open(id, { id, name: sheet.name, summary: sheet.summary, question: sheet.question, created: new Date().toISOString(), deliveryFolder: folder, demo: true, first: path.basename(folder) === "silent-harbor" });
   for (const i of sheet.items) c.expect(i);
   await Promise.all(c.items.map(async (i, n) => { await new Promise((r) => setTimeout(r, n * 30)); await c.receiveFile(i, path.join(folder, i.fileName), "intake"); }));
   await c.settled();
@@ -35,7 +37,88 @@ if (cmd === "analyze") {              // only the analysis again, for work on th
 } else if (cmd === "take-in" || cmd === "demo") {
   const from = folder ?? path.join(DATA, "demo", "silent-harbor");
   const c = await takeIn(from, id ?? path.basename(from), { decide: true });
+  fs.writeFileSync(path.join(DATA, "cases", c.info.id, "finished"), "");
   show(c);
+} else if (cmd === "ai-test") await aiTest(folder ?? "silent-harbor");
+else if (cmd === "measure") await measure(folder ?? path.join(DATA, "demo", "silent-harbor"));
+
+/** Asks the local model questions whose right answer is known, and lets it draft every event. */
+async function aiTest(id: string) {
+  const ai = await import("./ai.ts"), c = await Case.open(id);
+  await c.settled();
+  const lap = "ip.src == 10.20.10.31", QUESTIONS: [string, string][] = [
+    ["What did this laptop send on Tuesday night?", `${lap} && frame.time >= "2026-03-03 18:00:00" && frame.time < "2026-03-04 06:00:00"`], ["Which name lookups contained metrics-cdn?", 'dns.qry.name contains "metrics-cdn"'],
+    ["Show me logins where the password can be read.", 'ftp.request.command == "PASS" || urlencoded-form.key == "password"'], ["Show me the phone call.", "sip || rtp"], ["What did the home connection send to the relay server files.tidewater-relay.example?", "ip.src == 198.51.100.200 && ip.dst == 203.0.113.80"],
+    ["Show everything between the laptop and the file server 10.20.1.20.", "ip.addr == 10.20.10.31 && ip.addr == 10.20.1.20"], ["Which DNS questions did the laptop ask at the company on March 4?", `${lap} && dns.flags.response == 0 && frame.time >= "2026-03-04 00:00:00" && frame.time < "2026-03-05 00:00:00"`],
+    ["Which web requests carried a cookie that contains hl_uid?", 'http.cookie contains "hl_uid"'], ["Show packets over 1400 bytes that went to 203.0.113.80.", "frame.len > 1400 && ip.dst == 203.0.113.80"], ["Show connection resets.", "tcp.flags.reset == 1"], ["Who contacted sync.northpier-cloud.example?", "ip.dst == 198.51.100.77"],
+    ["What did the laptop do on the shared office Wi-Fi between 10 and 11 in the morning?", 'ip.addr == 10.77.0.58 && frame.time >= "2026-03-05 10:00:00" && frame.time < "2026-03-05 11:00:00"'], ["Was the design file copied over FTP? Show the transfer.", "ftp-data"], ["Show all emails with the subject Invoice question.", 'imf.subject contains "Invoice question"'],
+  ];
+  const t0 = performance.now();
+  await ai.start();
+  console.log("model ready after", ((performance.now() - t0) / 1000).toFixed(0), "s:", (await ai.status()).model);
+  let right = 0, first = 0, valid = 0;
+  const times: number[] = [];
+  for (const [q, want] of QUESTIONS) {
+    const r = await ai.ask(c, q).catch((e) => ({ filter: "", tries: [], seconds: 0, error: e.message }) as any);
+    times.push(r.seconds);
+    if (r.tries[0] && !r.tries[0].problem) first++;
+    let score = 0;
+    if (r.filter) { valid++; const x = (await c.where(r.filter)).sql, y = (await c.where(want)).sql, n = await c.facts.one(`SELECT count(*) FILTER ((${x}) AND (${y}))::INTEGER b, count(*) FILTER (${x})::INTEGER x, count(*) FILTER (${y})::INTEGER y FROM packets`); score = n.b ? (2 * n.b) / (n.x + n.y) : 0; }
+    if (score > 0.97) right++;
+    console.log(score > 0.97 ? "  right" : `  ${score.toFixed(2)} `, `${r.seconds}s`, q, "\n         ", r.filter || r.error || JSON.stringify(r.tries));
+  }
+  console.log(`filters: ${valid} of ${QUESTIONS.length} accepted by the engine, ${first} at the first try, ${right} select the right packets. Middle time ${[...times].sort((a, b) => a - b)[times.length >> 1]} s`);
+  let kept = 0, all = 0;
+  for (const e of c.analysis!.story) if (e.alerts.length) { const d = await ai.draft(c, e.id).catch((x) => { console.log("  draft failed:", x.message); return null; }); if (!d) continue; console.log(`\n${e.title} (${d.seconds}s)`); for (const x of d.claims) { all++; if (x.ok) kept++; console.log(x.ok ? "   ok  " : "   DROP", x.text, x.ok ? "" : `<- ${x.why}`); } }
+  console.log(`drafts: ${kept} of ${all} claims match their facts`);
+  ai.stop();
+  c.close();
+  stopEngines();
+  process.exit(0);
+}
+
+/** Times the old way and the new way on the same capture, on this PC, and stores the result for the closing screen. */
+async function measure(from: string) {
+  const sheet = JSON.parse(fs.readFileSync(path.join(from, "case.json"), "utf8")), a = sheet.items[0], file = path.join(from, a.file), time = async <T>(run: () => Promise<T>) => { const t = performance.now(); await run(); return (performance.now() - t) / 1000; };
+  const middle = (x: number[]) => [...x].sort((p, q) => p - q)[x.length >> 1], filters = ["dns", "http.request", "ip.addr == 10.20.10.31", "tcp.port == 443", "tls.handshake.type == 1", "dns.qry.name contains \"metrics\"", "tcp.flags.reset == 1"];
+  console.log("Old way: the whole capture in Wireshark's engine, one filter after another.");
+  let memory = 0;
+  setMemoryLimit(12e9);
+  const old = await sharkd.use("", async (s) => {
+    const open = await time(() => s.call("load", { file: file.replace(/\\/g, "/") }, 600_000));
+    const each: number[] = [];
+    for (const f of filters) each.push(await time(() => s.call("frames", { filter: f, limit: 50 }, 600_000)));
+    memory = s.memory();
+    return { open, each };
+  });
+  await sharkd.forget("");
+  console.log("  open", old.open.toFixed(1), "s, filters", old.each.map((x) => x.toFixed(1)).join(" "), "s, memory", (memory / 1e9).toFixed(2), "GB");
+  console.log("New way: the same file through intake.");
+  const id = "measure";
+  fs.rmSync(path.join(DATA, "cases", id), { recursive: true, force: true });
+  const c = await Case.open(id, { id, name: "Measurement", summary: "", question: "", created: new Date().toISOString() });
+  const i = c.expect(a);
+  await c.receiveFile(i, file, "intake");
+  let peak = 0;
+  const watch = setInterval(() => { peak = Math.max(peak, process.memoryUsage().rss); }, 250);
+  await c.settled();
+  const now: number[] = [], packets: number[] = [];
+  for (const f of filters) { await packetList(c, f, 0, 200); now.push((await packetList(c, f, 0, 200)).ms / 1000); }
+  for (const x of await c.facts.rows<{ num: number }>("SELECT num FROM packets USING SAMPLE 40")) packets.push(await time(() => packetDetail(c, "A", x.num)));
+  clearInterval(watch);
+  const truth = JSON.parse(fs.readFileSync(path.join(from, "truth.json"), "utf8"));
+  const result = {
+    date: new Date().toISOString().slice(0, 10), computer: `${os.cpus()[0].model.trim()}, ${Math.round(os.totalmem() / 2 ** 30)} GB of memory`, packets: truth.items.A.packets, bytes: truth.items.A.bytes,
+    old: { open: +old.open.toFixed(1), filter: +middle(old.each).toFixed(1), filters: old.each.map((x) => +x.toFixed(1)), memoryGb: +(memory / 1e9).toFixed(1), how: "sharkd, Wireshark's own engine without its window, loaded the whole file and ran each filter over it. The window adds a little to each time." },
+    now: { searchable: +i.timings.searchable.toFixed(1), steps: i.timings, filter: +middle(now).toFixed(3), filters: now.map((x) => +x.toFixed(3)), packet: +middle(packets).toFixed(3), slowestPacket: +Math.max(...packets).toFixed(3), memoryGb: +(peak / 1e9).toFixed(1) }, filters,
+  };
+  fs.writeFileSync(path.join(ROOT, "docs", "measured.json"), JSON.stringify(result, null, 1) + "\n");
+  console.log(JSON.stringify(result.now));
+  c.close();
+  await sharkd.forget("");
+  fs.rmSync(path.join(DATA, "cases", id), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  stopEngines();
+  process.exit(0);
 }
 function show(c: Case): never {
   const a = c.analysis!;

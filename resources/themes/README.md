@@ -35,6 +35,8 @@ resources/themes/
         theme.jsonc
     tokyo-night-storm/      ← Tokyo Night Storm, Tokyo Night Light for light
         theme.jsonc
+    wireroom/               ← WIREROOM, black and slate with a yellow selection
+        theme.jsonc
     my-custom-theme/
         theme.jsonc
         images/

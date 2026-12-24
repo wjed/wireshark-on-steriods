@@ -741,6 +741,53 @@ sharkd_filter(const char *dftext, uint8_t **result)
     return framenum;
 }
 
+uint32_t
+sharkd_get_field_values(GArray *hfids, const uint8_t *passed, uint32_t first, uint32_t limit,
+                        sharkd_field_values_func_t cb, void *data)
+{
+    uint32_t framenum, prev_dis_num = 0, done = 0, next = 0;
+    wtap_rec rec;
+    int err;
+    char *err_info = NULL;
+    epan_dissect_t edt;
+
+    wtap_rec_init(&rec, DEFAULT_INIT_BUFFER_SIZE_2048);
+    epan_dissect_init(&edt, cfile.epan, true, false);
+
+    for (framenum = first ? first : 1; framenum <= cfile.count; framenum++) {
+        frame_data *fdata;
+
+        if (passed && !(passed[framenum / 8] & (1 << (framenum % 8))))
+            continue;
+
+        if (limit && done == limit) {
+            next = framenum;
+            break;
+        }
+
+        fdata = sharkd_get_frame(framenum);
+        if (!wtap_seek_read(cfile.provider.wth, fdata->file_off, &rec, &err, &err_info)) {
+            g_free(err_info);
+            break;
+        }
+
+        epan_dissect_prime_with_hfid_array(&edt, hfids);
+        fdata->ref_time = false;
+        fdata->frame_ref_num = 1;
+        fdata->prev_dis_num = prev_dis_num;
+        epan_dissect_run(&edt, cfile.cd_t, &rec, fdata, NULL);
+        cb(framenum, &edt, data);
+        prev_dis_num = framenum;
+        done++;
+        epan_dissect_reset(&edt);
+        wtap_rec_reset(&rec);
+    }
+
+    wtap_rec_cleanup(&rec);
+    epan_dissect_cleanup(&edt);
+    return next;
+}
+
 /*
  * Get the modified block if available, nothing otherwise.
  * Must be cloned if changes desired.

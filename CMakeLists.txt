@@ -3942,6 +3942,26 @@ if(BUILD_editcap)
 	install(TARGETS editcap RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
+if(BUILD_shardcap)
+	set(shardcap_LIBS
+		ui
+		wiretap
+		wsutil
+		wireshark_flavor-obj
+		$<TARGET_NAME_IF_EXISTS:ZLIB::ZLIB>
+		$<TARGET_NAME_IF_EXISTS:ZLIBNG::ZLIBNG>
+		${CMAKE_DL_LIBS}
+	)
+	set(shardcap_FILES
+		shardcap.c
+	)
+	set_executable_resources(shardcap "Shardcap")
+	add_executable(shardcap ${shardcap_FILES})
+	set_extra_executable_properties(shardcap "Executables")
+	target_link_libraries(shardcap ${shardcap_LIBS})
+	install(TARGETS shardcap RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+
 if(BUILD_dumpcap AND PCAP_FOUND)
 	set(dumpcap_LIBS
 		writecap

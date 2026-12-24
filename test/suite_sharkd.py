@@ -1436,6 +1436,62 @@ class TestSharkd:
             {"jsonrpc":"2.0","id":4,"result":{"intervals":[[0,2,656]],"last":0,"frames":2,"bytes":656}},
         ))
 
+    def test_sharkd_req_values_bad(self, check_sharkd_session, capture_file):
+        check_sharkd_session((
+            {"jsonrpc":"2.0", "id":1, "method":"load",
+            "params":{"file": capture_file('dhcp.pcap')}
+            },
+            {"jsonrpc":"2.0", "id":2, "method":"values"},
+            {"jsonrpc":"2.0", "id":3, "method":"values", "params":{"fields": "ip.src,no.such.field"}},
+            {"jsonrpc":"2.0", "id":4, "method":"values", "params":{"fields": "ip.src", "filter": "garbage filter"}},
+        ), (
+            {"jsonrpc":"2.0","id":1,"result":{"status":"OK"}},
+            {"jsonrpc":"2.0","id":2,"error":{"code":-32600,"message":"Mandatory parameter fields is missing"}},
+            {"jsonrpc":"2.0","id":3,"error":{"code":-14002,"message":"Field 2 is not known"}},
+            {"jsonrpc":"2.0","id":4,"error":{"code":-14003,"message":"Filter expression invalid"}},
+        ))
+
+    def test_sharkd_req_values_basic(self, check_sharkd_session, capture_file):
+        check_sharkd_session((
+            {"jsonrpc":"2.0", "id":1, "method":"load",
+            "params":{"file": capture_file('dhcp.pcap')}
+            },
+            {"jsonrpc":"2.0", "id":2, "method":"values",
+            "params":{"fields": "ip.src,udp.dstport,dhcp.option.dhcp,tcp.port,udp.port"}},
+            {"jsonrpc":"2.0", "id":3, "method":"values", "params":{"fields": "udp.dstport", "limit": 3}},
+            {"jsonrpc":"2.0", "id":4, "method":"values", "params":{"fields": "udp.dstport", "first": 4, "limit": 3}},
+            {"jsonrpc":"2.0", "id":5, "method":"values", "params":{"fields": "ip.src", "filter": "frame.number == 2"}},
+            {"jsonrpc":"2.0", "id":6, "method":"values", "params":{"fields": "ip.src", "filter": "tcp"}},
+        ), (
+            {"jsonrpc":"2.0","id":1,"result":{"status":"OK"}},
+            {"jsonrpc":"2.0","id":2,"result":{"rows":[
+                [1,"0.0.0.0","67","1",None,["68","67"]],
+                [2,"192.168.0.1","68","2",None,["67","68"]],
+                [3,"0.0.0.0","67","3",None,["68","67"]],
+                [4,"192.168.0.1","68","5",None,["67","68"]],
+            ]}},
+            {"jsonrpc":"2.0","id":3,"result":{"rows":[[1,"67"],[2,"68"],[3,"67"]],"next":4}},
+            {"jsonrpc":"2.0","id":4,"result":{"rows":[[4,"68"]]}},
+            {"jsonrpc":"2.0","id":5,"result":{"rows":[[2,"192.168.0.1"]]}},
+            {"jsonrpc":"2.0","id":6,"result":{"rows":[]}},
+        ))
+
+    def test_sharkd_req_values_like_tshark(self, run_sharkd_session, cmd_tshark, capture_file, test_env):
+        """The values are the ones that tshark prints for the same fields."""
+        fields = ['frame.number', 'ip.src', 'tcp.dstport', '_ws.col.protocol', 'http.request.uri', 'tls.handshake.type', 'tls.record.content_type', 'frame.protocols']
+        file = capture_file('tls12-dsb.pcapng')
+        out = subprocess.run([cmd_tshark, '-r', file, '-T', 'fields', '-E', 'aggregator=;'] + [x for f in fields for x in ('-e', f)],
+                             check=True, capture_output=True, encoding='utf-8', env=test_env).stdout
+        # Columns need column data, which this method does not compute.
+        wanted = [f for f in fields if not f.startswith('_ws.col')]
+        expected = [[v for f, v in zip(fields, line.split('\t')) if f in wanted] for line in out.splitlines()]
+        answers = run_sharkd_session([
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "load", "params": {"file": file}}),
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "values", "params": {"fields": ','.join(wanted)}}),
+        ])
+        rows = [[';'.join(v) if isinstance(v, list) else v or '' for v in row[1:]] for row in answers[1]['result']['rows']]
+        assert rows == expected
+
     def test_sharkd_req_frame_basic(self, check_sharkd_session, capture_file):
         # XXX add more tests for other options (ref_frame, prev_frame, columns, color, bytes, hidden)
         check_sharkd_session((

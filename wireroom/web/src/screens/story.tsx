@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { href, num, nsMs, raw, useShared, utc } from "../api.ts";
 import { Empty, ItemTag, PinButton, ProofLinks, Severity } from "../ui.tsx";
 import { MatchView } from "./entities.tsx";
-import { Assistant } from "./assistant.tsx";
+import { Assistant, DraftButton } from "./assistant.tsx";
 
 export function Story() {
   const { data, caseId } = useShared(), a = data.analysis;
@@ -14,7 +14,7 @@ export function Story() {
 function Event({ e, day }: { e: any; day: boolean }) {
   const { data, caseId } = useShared(), t = utc(nsMs(e.time)), call = e.call && data.analysis.calls.find((c: any) => c.id === e.call), match = e.match && data.analysis.matches.find((m: any) => m.id === e.match), [open, set] = useState(false);
   return <article className={`event ${e.severity}`}><div className="when">{day && <>{new Date(nsMs(e.time)).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" })}</>}<small>{t.slice(11, 19)} UTC</small></div><div className="dot" /><div className="card"><div className="row" style={{ alignItems: "flex-start", flexWrap: "nowrap" }}><h3 className="grow">{e.title}</h3>{e.items.map((l: string) => <ItemTag key={l} letter={l} />)}<Severity level={e.severity} /></div><p>{e.text}</p>{call?.audio && <Player call={call} />}<ProofLinks proofs={e.proofs} />
-    <div className="row" style={{ marginTop: 9 }}><PinButton small what={{ kind: "event", ref: e.id, title: e.title }} />{e.alerts[0] && <a className="btn small" href={href(caseId, "alerts", { alert: e.alerts[0] })}>How this was found</a>}{match && <button className="btn small" onClick={() => set(!open)}>{open ? "Hide" : "Show"} evidence for and against</button>}<a className="btn small quiet" href={href(caseId, "graph", { t: nsMs(e.time) })}>In the link graph</a></div>{open && match && <div style={{ marginTop: 10 }}><MatchView m={match} /></div>}</div></article>;
+    <div className="row" style={{ marginTop: 9 }}><PinButton small what={{ kind: "event", ref: e.id, title: e.title }} />{e.alerts[0] && <a className="btn small" href={href(caseId, "alerts", { alert: e.alerts[0] })}>How this was found</a>}{match && <button className="btn small" onClick={() => set(!open)}>{open ? "Hide" : "Show"} evidence for and against</button>}{e.alerts.length > 0 && <DraftButton refId={e.id} />}<a className="btn small quiet" href={href(caseId, "graph", { t: nsMs(e.time) })}>In the link graph</a></div>{open && match && <div style={{ marginTop: 10 }}><MatchView m={match} /></div>}</div></article>;
 }
 export function Player({ call }: { call: any }) {
   const { caseId } = useShared(), [url, set] = useState(""), [error, setError] = useState("");

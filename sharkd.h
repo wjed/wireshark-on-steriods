@@ -85,6 +85,32 @@ int sharkd_retap(void);
 int sharkd_filter(const char *dftext, uint8_t **result);
 
 /**
+ * @brief Called by sharkd_get_field_values() for each packet.
+ *
+ * @param framenum The number of the frame.
+ * @param edt The dissection. The wanted fields are in edt->tree.
+ * @param data User data.
+ */
+typedef void (*sharkd_field_values_func_t)(uint32_t framenum, epan_dissect_t *edt, void *data);
+
+/**
+ * @brief Dissect frames for a few fields only.
+ *
+ * Works like sharkd_filter(): only the wanted fields are put into the tree, which makes it much
+ * faster than asking for whole trees.
+ *
+ * @param hfids Array of int, the IDs of the wanted fields.
+ * @param passed Bit array from sharkd_filter(), or NULL for all frames.
+ * @param first The first frame to look at.
+ * @param limit The most frames to report, or 0 for no limit.
+ * @param cb Called for each frame.
+ * @param data User data for cb.
+ * @return The number of the next frame to ask for, or 0 if this was the end of the file.
+ */
+uint32_t sharkd_get_field_values(GArray *hfids, const uint8_t *passed, uint32_t first, uint32_t limit,
+                                 sharkd_field_values_func_t cb, void *data);
+
+/**
  * @brief Get a frame by its number.
  *
  * @param framenum The number of the frame to retrieve.

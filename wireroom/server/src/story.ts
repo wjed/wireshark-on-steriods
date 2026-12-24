@@ -31,7 +31,7 @@ export async function tellStory(c: Case, found: Found & { alerts: Alert[] }): Pr
     const proofs = [];
     for (const { s, p } of proof.slice(0, 8)) proofs.push({ label: `${s.kind}, item ${p.item}`, item: p.item, proof: await prove(c, p.filter) });
     out.push({ id: `match-${m.id}`, time: first.t, end: first.t, severity: "serious", title: `${m.a.name || m.a.ip} turns up in a second capture`, items: [m.a.item, m.b.item], alerts: [], files: [], match: m.id, proofs,
-      text: `A device in item ${m.b.item} is very likely the same one as ${m.a.name || m.a.ip} in item ${m.a.item}, although its hardware address is different (${m.b.mac} instead of ${m.a.mac}). What gives it away: ${m.for.slice(0, 4).map((s) => s.kind.toLowerCase()).join(", ")}. Confidence: ${m.confidence}.` });
+      text: `A device in item ${m.b.item} is very likely the same one as ${m.a.name || m.a.ip} in item ${m.a.item}, although its hardware address is different (${m.b.mac} instead of ${m.a.mac}). What gives it away: ${m.for.slice(0, 4).map((s) => s.kind.replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())).join(", ")}. Confidence: ${m.confidence}.` });
   }
 
   for (const a of alerts) {

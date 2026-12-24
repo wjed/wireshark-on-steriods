@@ -242,6 +242,11 @@ def cmd_editcap(program):
 
 
 @pytest.fixture(scope='session')
+def cmd_shardcap(program):
+    return program('shardcap')
+
+
+@pytest.fixture(scope='session')
 def cmd_wireshark(program):
     return program('wireshark')
 

@@ -13,6 +13,8 @@ export const MEMORY_LIMIT = 4 * 1024 ** 3;
 
 /** Watches the memory of every engine process with one helper, and stops the ones over the limit. */
 class MemoryWatch {
+  /** The measuring script loads a whole capture on purpose. */
+  limit = MEMORY_LIMIT;
   private watched = new Map<number, { child: ChildProcess; why: (reason: string) => void }>();
   private helper: ChildProcess | null = null;
   add(child: ChildProcess, why: (reason: string) => void) {
@@ -36,13 +38,14 @@ class MemoryWatch {
       for (const line of lines) {
         const [pid, bytes] = line.split(" ").map(Number);
         const w = this.watched.get(pid);
-        if (w && bytes > MEMORY_LIMIT) { w.why(`used more than ${MEMORY_LIMIT / 1024 ** 3} GB of memory`); w.child.kill(); }
+        if (w && bytes > this.limit) { w.why(`used more than ${MEMORY_LIMIT / 1024 ** 3} GB of memory`); w.child.kill(); }
       }
     });
   }
   stop() { this.helper?.kill(); this.helper = null; }
 }
 const memory = new MemoryWatch();
+export const setMemoryLimit = (bytes: number) => { memory.limit = bytes; };
 
 let versionText = "";
 export function engineVersion(): string {
@@ -194,6 +197,8 @@ class Sharkd {
     });
   }
   kill() { this.child.kill(); }
+  /** Memory in use, in bytes. */
+  memory() { const r = spawnSync("powershell", ["-NoProfile", "-Command", `(Get-Process -Id ${this.child.pid}).PrivateMemorySize64`], { encoding: "utf8", windowsHide: true }); return Number(r.stdout) || 0; }
   quit() { return new Promise<void>((r) => { if (this.dead) return r(); this.child.once("exit", () => r()); this.child.kill(); }); }
 }
 

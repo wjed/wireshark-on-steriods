@@ -69,7 +69,7 @@ on("GET", "/cases", async () => {
   for (const id of fs.existsSync(casesDir) ? fs.readdirSync(casesDir) : []) {
     try { const c = await openCase(id); out.push({ ...c.info, items: c.items.length, ready: c.items.filter((i) => i.status === "ready").length }); } catch { /* not a finished case folder */ }
   }
-  return out.sort((a, b) => Number(!!b.demo) - Number(!!a.demo) || (a.created < b.created ? 1 : -1));
+  return out.sort((a, b) => Number(!!b.first) - Number(!!a.first) || Number(!!b.demo) - Number(!!a.demo) || (a.created < b.created ? 1 : -1));
 });
 on("POST", "/cases", async (x) => {
   need(x.role, ["intake", "field"], "open a case");
@@ -84,6 +84,17 @@ on("POST", "/cases", async (x) => {
   }
   if (str(b.name).trim().length < 3) throw new CaseError("Give the case a name.");
   return (await newCase({ name: str(b.name, 100), summary: str(b.summary, 500), question: str(b.question, 300) }, str(b.name))).info;
+});
+on("DELETE", "/cases/:id", async (x) => {
+  need(x.role, ["intake"], "delete a practice run");
+  const c = await openCase(x.p[0]);
+  if (!c.info.deliveryFolder || c.info.demo) throw new CaseError("Only practice runs of the demonstration can be deleted here.");
+  if (c.phase !== "idle") throw new CaseError("This case is being processed.", 409);
+  await sharkd.forget(c.dir);
+  c.close();
+  cases.delete(c.info.id);
+  fs.rmSync(c.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  return { ok: true };
 });
 on("GET", "/cases/:id", async (x) => {
   const c = await openCase(x.p[0]);
