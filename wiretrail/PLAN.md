@@ -42,7 +42,7 @@ Rules for this round:
 | First look, records others may hold, indicators with CSV and STIX, list check, find anywhere, local time, ATT&CK numbers | Every line opens packets, counts equal the packets behind them | done |
 | 3D: through time, and landscape | The beams add up to all conversations, each opens its own | done |
 | Samples, and huge captures on demand | 6 million packets work | done |
-| Any capture through every screen | `tests any` finds nothing new | done for about 340 files. It found eleven flaws |
+| Any capture through every screen | `tests any` finds nothing new | 223 of about 2,500 files done, chosen evenly. It found eleven flaws, all fixed. The rest is still to do |
 
 Known and not ours: sharkd 4.6.0 crashes when it follows some SIP streams with audio, and takes too long or too much memory on single packets of a few rare protocols. The app says so and goes on.
 
