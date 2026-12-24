@@ -14,6 +14,7 @@ import { FIELDS, SEP } from "./fields.ts";
 
 export const MEMORY_LIMIT = 4 * 1024 ** 3;
 
+// Engines are ended with SIGKILL. On a Mac they only take note of a polite SIGTERM, and one that is caught in a loop never gets to it.
 /** Watches the memory of every engine process with one helper, and stops the ones over the limit. */
 class MemoryWatch {
   /** The measuring script loads a whole capture on purpose. */
@@ -42,7 +43,7 @@ class MemoryWatch {
       for (const line of lines) {
         const [pid, bytes] = line.split(" ").map(Number);
         const w = this.watched.get(pid);
-        if (w && bytes > this.limit) { w.why(`used more than ${MEMORY_LIMIT / 1024 ** 3} GB of memory`); w.child.kill(); }
+        if (w && bytes > this.limit) { w.why(`used more than ${MEMORY_LIMIT / 1024 ** 3} GB of memory`); w.child.kill("SIGKILL"); }
       }
     });
   }
@@ -128,14 +129,14 @@ function runToFile(args: string[], out: string, onProgress: (row: number) => voi
     fs.closeSync(fd);
     let reason = "", errors = "";
     memory.add(child, (r) => { reason = r; });
-    const timer = setTimeout(() => { reason = "took too long"; child.kill(); }, timeout);
-    const abort = () => { reason = "stopped"; child.kill(); };
+    const timer = setTimeout(() => { reason = "took too long"; child.kill("SIGKILL"); }, timeout);
+    const abort = () => { reason = "stopped"; child.kill("SIGKILL"); };
     signal?.addEventListener("abort", abort, { once: true });
     let seen = 0, moved = Date.now();
     const poll = setInterval(() => {
       const row = lastRow(out);
       if (row !== seen) { seen = row; moved = Date.now(); }
-      else if (stall && Date.now() - moved > (seen ? stall : Math.max(stall, 30_000))) { reason = "got stuck"; child.kill(); }
+      else if (stall && Date.now() - moved > (seen ? stall : Math.max(stall, 30_000))) { reason = "got stuck"; child.kill("SIGKILL"); }
       onProgress(row);
     }, 250);
     child.stderr!.setEncoding("utf8").on("data", (t: string) => { errors = (errors + t).slice(-2000); });
@@ -199,7 +200,7 @@ export function udpPayloads(file: string, filter: string): Promise<[number, stri
   return new Promise((resolve, reject) => {
     const child = spawn(tool("tshark"), [...DECODE_OPTIONS, "-r", file, "-Y", filter, "-T", "fields", "-E", "occurrence=l", "-e", "frame.number", "-e", "udp.payload"], { env: engineEnv(), stdio: ["ignore", "pipe", "ignore"], windowsHide: true }), out: Buffer[] = [];
     memory.add(child, () => {});
-    const timer = setTimeout(() => child.kill(), 60_000);
+    const timer = setTimeout(() => child.kill("SIGKILL"), 60_000);
     child.stdout!.on("data", (b: Buffer) => out.push(b));
     child.on("error", reject);
     child.on("close", () => { clearTimeout(timer); resolve(Buffer.concat(out).toString("latin1").split(/\r?\n/).flatMap((l): [number, string][] => { const [n, hex] = l.split("\t"); return hex ? [[Number(n), hex.replace(/:/g, "")]] : []; })); });
@@ -214,7 +215,7 @@ export async function filterPart(part: string, filter: string): Promise<{ rows: 
     let reason = "", errors = "";
     const chunks: Buffer[] = [];
     memory.add(child, (r) => { reason = r; });
-    const timer = setTimeout(() => { reason = "took too long"; child.kill(); }, 5 * 60_000);
+    const timer = setTimeout(() => { reason = "took too long"; child.kill("SIGKILL"); }, 5 * 60_000);
     child.stdout!.on("data", (b: Buffer) => chunks.push(b));
     child.stderr!.setEncoding("utf8").on("data", (t: string) => { errors = (errors + t).slice(-2000); });
     child.on("error", (e) => { reason = e.message; });
@@ -279,15 +280,15 @@ class Sharkd {
     const id = ++this.id, start = performance.now();
     return new Promise((resolve, reject) => {
       if (process.env.WIRETRAIL_LOG) { const done = resolve; resolve = (v: any) => { const ms = performance.now() - start; if (ms > 1000) console.error(method, JSON.stringify(params).slice(0, 120), Math.round(ms), "ms"); done(v); }; }
-      const timer = setTimeout(() => { this.reason = "took too long"; this.child.kill(); }, timeout);
+      const timer = setTimeout(() => { this.reason = "took too long"; this.child.kill("SIGKILL"); }, timeout);
       this.waiting.set(id, { resolve, reject, timer });
       this.child.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) }) + "\n");
     });
   }
-  kill() { this.child.kill(); }
+  kill() { this.child.kill("SIGKILL"); }
   /** Memory in use, in bytes. */
   memory() { if (process.platform !== "win32") return Number(spawnSync("ps", ["-o", "rss=", "-p", String(this.child.pid)], { encoding: "utf8" }).stdout) * 1024 || 0; const r = spawnSync("powershell", ["-NoProfile", "-Command", `(Get-Process -Id ${this.child.pid}).PrivateMemorySize64`], { encoding: "utf8", windowsHide: true }); return Number(r.stdout) || 0; }
-  quit() { return new Promise<void>((r) => { if (this.dead) return r(); this.child.once("exit", () => r()); this.child.kill(); }); }
+  quit() { return new Promise<void>((r) => { if (this.dead) return r(); this.child.once("exit", () => r()); this.child.kill("SIGKILL"); }); }
 }
 
 /** A few warm decoders. Each remembers its loaded slice, so the next click on it is instant. */

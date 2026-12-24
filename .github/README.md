@@ -23,8 +23,16 @@ It runs on your own computer. It never sends anything anywhere, and it does not 
 | | | |
 |---|---|---|
 | **Windows** 10 or 11 | [Latest release](https://github.com/wjed/wireshark-on-steriods/releases/latest), the file ending in `windows-x64.zip` | Unpack it, double-click `Wiretrail.exe` |
-<!--MAC-->
-Nothing else has to be installed. Wireshark's decoder is inside. The program is not signed with a paid certificate, so Windows may show a warning the first time: choose **More info**, **Run anyway**. The SHA-256 of each download is in its release notes.
+| **Mac** with an Intel chip | The file ending in `mac-intel.zip` | Unpack it, move **Wiretrail** to Applications, open it |
+| **Mac** with an Apple chip (M1 or later) | The file ending in `mac-apple-silicon.zip` | The same |
+
+Nothing else has to be installed. Wireshark's decoder is inside.
+
+The programs are not signed with a paid certificate, so the first start needs one more step:
+- **Windows** may show a warning: choose **More info**, **Run anyway**.
+- **Mac** (macOS 13 or later) refuses at first: open **System Settings**, **Privacy & Security**, scroll down, and choose **Open Anyway**.
+
+The SHA-256 of each download is in its release notes.
 
 ## Try it in two minutes
 
