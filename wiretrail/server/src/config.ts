@@ -46,7 +46,7 @@ export function engineEnv(): NodeJS.ProcessEnv {
 }
 
 export interface Brand {
-  name: string; tagline: string; marking: { text: string; background: string; color: string };
+  name: string; tagline: string;
   disclaimer: string; engineNotice: string; colors: Record<string, string>; charts: string[]; emblem: string;
 }
 export const brand: Brand = JSON.parse(fs.readFileSync(path.join(ROOT, "brand", "brand.json"), "utf8"));

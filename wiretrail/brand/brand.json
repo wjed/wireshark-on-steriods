@@ -1,11 +1,6 @@
 {
   "name": "Wiretrail",
   "tagline": "From raw capture to court-ready explanation",
-  "marking": {
-    "text": "UNCLASSIFIED // DEMONSTRATION DATA",
-    "background": "#007A33",
-    "color": "#FFFFFF"
-  },
   "disclaimer": "Demonstration software. Not affiliated with or endorsed by any government agency. Synthetic data.",
   "engineNotice": "Built on the Wireshark engine. Not affiliated with the Wireshark Foundation.",
   "colors": {

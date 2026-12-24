@@ -92,9 +92,9 @@ export async function buildReport(c: Case, role: Role, summary: string): Promise
   const custody = c.custody.read().map((e) => `<tr><td class="r">${e.seq}</td><td>${esc(e.time.slice(0, 19).replace("T", " "))}</td><td>${esc(ROLES[e.role as Role] ?? e.role)}</td><td>${e.item}</td><td>${esc(e.action)}${details(e.detail) ? `<br><span class="small">${esc(details(e.detail))}</span>` : ""}</td><td class="mono small">${e.hash.slice(0, 16)}</td></tr>`).join("");
   const settings = c.items.find((i) => i.settings)?.settings as any;
   const emblem = fs.readFileSync(path.join(ROOT, "brand", brand.emblem), "utf8").replace(/<\?xml.*?\?>/, "");
-  const css = fonts() + fs.readFileSync(path.join(ROOT, "brand", "report.css"), "utf8").replaceAll("{{MARKING}}", brand.marking.text).replaceAll("{{MARKBG}}", brand.marking.background).replaceAll("{{DISCLAIMER}}", brand.disclaimer);
+  const css = fonts() + fs.readFileSync(path.join(ROOT, "brand", "report.css"), "utf8").replaceAll("{{DISCLAIMER}}", brand.disclaimer);
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(c.info.name)}: report</title><style>${css}</style></head><body>
-<div class="mark">${esc(brand.marking.text)}</div><main>
+<main>
 <header><div class="emblem">${emblem}</div><div><p class="small">${esc(brand.name)} case report</p><h1>${esc(c.info.name)}</h1><p>${esc(c.info.summary)}</p></div></header>
 <p class="disclaimer">${esc(brand.disclaimer)}</p>
 <table class="meta"><tr><th>Report</th><td>${esc(id)}</td><th>Built</th><td>${when(Date.now())}</td></tr><tr><th>Question</th><td>${esc(c.info.question)}</td><th>Findings</th><td>${pins.length} accepted</td></tr></table>
@@ -109,7 +109,7 @@ export async function buildReport(c: Case, role: Role, summary: string): Promise
 <h2>Appendix E. Data sheet for a certification</h2><p>This sheet lists facts that a qualified person may need for a certification under Federal Rule of Evidence 902(13) or 902(14). It is not a certification, and nobody has certified anything here.</p>
 <table class="meta"><tr><th>Records described</th><td>${c.items.filter((i) => i.stored).length} capture files, listed in Appendix A</td></tr><tr><th>How copies were identified</th><td>SHA-256 of each file as it arrived, before any other use. The stored copy was read back and hashed again. Both hashes are in Appendix A.</td></tr><tr><th>Process or system</th><td>${esc(brand.name)} with the Wireshark engine named in Appendix B</td></tr><tr><th>How the result can be checked</th><td>Every exhibit lists its filter and packet numbers. Each exhibit also has a filter for plain Wireshark, to be used on the evidence file itself. Times in this report include the corrections listed in Appendix A.</td></tr>
 <tr><th>Computer</th><td>${esc(os.cpus()[0]?.model.trim())}, ${esc(os.version())}</td></tr><tr><th>Name and qualifications</th><td class="blank">to be filled in by the qualified person</td></tr><tr><th>Date of the examination</th><td class="blank">to be filled in</td></tr><tr><th>Notice to the other side</th><td class="blank">to be filled in (required by the rule)</td></tr></table>
-<p class="small">${esc(brand.engineNotice)}</p></main><div class="mark bottom">${esc(brand.marking.text)}</div></body></html>`;
+<p class="small">${esc(brand.engineNotice)}</p></main></body></html>`;
   const file = path.join(dir, `${id}.html`), pdf = path.join(dir, `${id}.pdf`);
   fs.writeFileSync(file, html);
   await printPdf(file, pdf);

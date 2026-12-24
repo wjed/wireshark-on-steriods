@@ -19,12 +19,11 @@ a { color:var(--blue-text); text-decoration:none; } a:hover { text-decoration:un
 h1,h2,h3 { font-family:var(--head); font-weight:700; margin:0; letter-spacing:.02em; }
 h1 { font-size:27px; line-height:1.1; } h2 { font-size:18px; letter-spacing:.02em; } h3 { font-size:16px; }
 p { margin:0; }
-.app { height:100%; display:grid; grid-template:20px 28px minmax(0,1fr) 34px / minmax(0,1fr); }
-.mark { color:var(--bright); text-align:center; font:600 12px/20px var(--ui); letter-spacing:.06em; }
-.mark.foot { line-height:17px; } .mark.foot small { display:block; font-weight:500; font-size:11px; letter-spacing:0; line-height:14px; }
-/* The case name stands in the middle of the window, under the marking, whatever is left and right of it. */
+.app { height:100%; display:grid; grid-template:28px minmax(0,1fr) 17px / minmax(0,1fr); }
+.note { background:var(--menubar); color:var(--dim); text-align:center; font:11px/16px var(--ui); border-top:1px solid var(--line); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+/* The case name stands in the middle of the window, whatever is left and right of it. */
 .top { position:relative; display:flex; align-items:center; gap:6px; padding:0 8px; background:var(--menubar); min-width:0; } .top .title { position:absolute; left:50%; transform:translateX(-50%); max-width:calc(100% - 1100px); text-align:center; color:var(--dim); font-size:13px; } .top select,.top input { padding:2px 6px; font-size:12.5px; } .ell { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
-@media (max-width:1240px) { .app { grid-template-rows:20px 48px minmax(0,1fr) 34px; } .top { padding-top:22px; } .top .title { top:1px; line-height:18px; max-width:calc(100% - 24px); } }
+@media (max-width:1240px) { .app { grid-template-rows:48px minmax(0,1fr) 17px; } .top { padding-top:22px; } .top .title { top:1px; line-height:18px; max-width:calc(100% - 24px); } }
 .brand { display:flex; align-items:center; gap:7px; font:700 20px var(--head); letter-spacing:.02em; color:var(--bright); } .brand span,.brand svg { width:25px; height:25px; display:block; } .brand:hover { text-decoration:none; }
 .grow { flex:1; }
 .roles { display:flex; border:1px solid var(--line2); } .roles button { background:transparent; border:0; border-right:1px solid var(--line2); padding:6px 12px; color:var(--dim); cursor:pointer; font:600 14px var(--head); letter-spacing:.03em; } .roles button:last-child { border:0; }
