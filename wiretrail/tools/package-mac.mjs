@@ -26,9 +26,16 @@ const from = path.join(shark, "Contents"), engine = path.join(app, "engine"), pr
 for (const p of programs) copy(path.join(from, "MacOS", p), path.join(engine, "MacOS", p));
 const linked = (f) => run("otool", "-L", f).split("\n").slice(1).map((l) => l.trim().split(" ")[0]).filter((l) => l.startsWith("@"));
 const done = new Set(), queue = programs.map((p) => path.join(from, "MacOS", p)), plugins = path.join(from, "PlugIns");
-if (fs.existsSync(plugins)) { copy(plugins, path.join(engine, "PlugIns")); for (const f of fs.readdirSync(plugins, { recursive: true }).map(String)) if (/\.(so|dylib)$/.test(f)) queue.push(path.join(plugins, f)); }
+const library = (l) => l.replace(/^@(rpath|executable_path\/\.\.\/Frameworks|loader_path(\/\.\.\/Frameworks)?)\//, "");
+if (fs.existsSync(plugins)) {
+  copy(plugins, path.join(engine, "PlugIns"));
+  for (const f of fs.readdirSync(plugins, { recursive: true }).map(String).filter((x) => /\.(so|dylib)$/.test(x))) {
+    // A plug-in for Wireshark's window needs the window's libraries. The decoder has no use for it.
+    if (linked(path.join(plugins, f)).some((l) => /Qt/.test(l) || !fs.existsSync(path.join(from, "Frameworks", library(l))) && !fs.existsSync(path.join(path.dirname(path.join(plugins, f)), library(l))))) { fs.rmSync(path.join(engine, "PlugIns", f)); console.log("left out:", f); } else queue.push(path.join(plugins, f));
+  }
+}
 while (queue.length) for (const l of linked(queue.pop())) {
-  const file = l.replace(/^@(rpath|executable_path\/\.\.\/Frameworks|loader_path(\/\.\.\/Frameworks)?)\//, ""), source = path.join(from, "Frameworks", file);
+  const file = library(l), source = path.join(from, "Frameworks", file);
   if (done.has(file)) continue;
   done.add(file);
   if (!fs.existsSync(source)) { console.warn("not in Frameworks:", l); continue; }
@@ -41,7 +48,7 @@ const lic = path.join(app, "licenses"); fs.mkdirSync(lic, { recursive: true });
 fs.copyFileSync(path.join(root, "..", "COPYING"), path.join(lic, "GPL-2.0.txt"));
 for (const m of [...parts, "react", "react-dom", "scheduler", "driver.js", "echarts", "zrender", "graphology", "graphology-layout-forceatlas2", "graphology-utils", "three", "@fontsource/rajdhani", "@fontsource/ibm-plex-mono", "@fontsource-variable/inter"]) {
   const dir = path.join(root, "node_modules", m); if (!fs.existsSync(dir)) continue;
-  for (const f of fs.readdirSync(dir).filter((x) => /^(licen[sc]e|notice|copying)/i.test(x))) fs.copyFileSync(path.join(dir, f), path.join(lic, `${m.replace(/[@/]/g, "_")}-${f}`));
+  for (const f of fs.readdirSync(dir).filter((x) => /^(licen[sc]e|notice|copying)/i.test(x))) fs.cpSync(path.join(dir, f), path.join(lic, `${m.replace(/[@/]/g, "_")}-${f}`), { recursive: true });
 }
 fs.copyFileSync(path.join(root, "desktop", "node-LICENSE.txt"), path.join(lic, "node.txt"));
 fs.writeFileSync(path.join(engine, "ABOUT.txt"), "Unchanged programs and libraries from the Mac version of Wireshark (https://www.wireshark.org), GPL-2.0-or-later.\nThe source of this version is attached to the release this program came from, and is at https://www.wireshark.org/download/src/all-versions/\n");

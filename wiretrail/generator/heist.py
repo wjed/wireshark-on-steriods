@@ -150,7 +150,7 @@ class Heist(Case):
                      f"\r\nVideo and door system: http://10.60.20.5\r\nLogin for the night desk: {cfg['guard']['user']} / {cfg['guard']['password']}\r\n"
                      "Please do not keep this list in the shared folder.\r\n").encode()
         super().__init__(cfg, scale)
-        self.E = n.Capture("home-wan")
+        self.A, self.B, self.C, self.D, self.E = (n.Capture(x) for x in ("museum-gateway", "building-switch", "eth0", "motel-ap", "home-wan"))
         self.known |= set(cfg["crew"].values()) | {cfg["motel"]["wan"]}
         b = cfg["building"]
         self.building_gw = n.mac("00:00:5e:00:53:02")

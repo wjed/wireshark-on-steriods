@@ -6,7 +6,7 @@
 <a href="#try-it-in-two-minutes">Try it</a> ·
 <a href="#why-a-government-team-might-want-it">For government teams</a> ·
 <a href="../wiretrail/docs/HOW-IT-WORKS.md">How it works</a> ·
-<a href="../wiretrail/docs/AI.md">The AI behind it</a> ·
+<a href="../wiretrail/docs/HOW-AI-HELPED.md">The AI behind it</a> ·
 <a href="#credit">Credit</a>
 </p>
 
@@ -80,7 +80,7 @@ Two different things:
 - **Building it.** Most of the code, the tests and these texts were written with [Claude Code](https://claude.com/claude-code), Anthropic's AI for programming, directed by the owner of this repository.
 - **Inside it.** The program works without any AI. The findings come from rules that you can read. If you want, it can use a language model that runs on your own computer, to ask questions in plain words. That model may propose, never decide.
 
-What was checked by whom, and what that means for trusting it, is in [The AI behind it](../wiretrail/docs/AI.md).
+What was checked by whom, and what that means for trusting it, is in [The AI behind it](../wiretrail/docs/HOW-AI-HELPED.md).
 
 ## Credit
 
