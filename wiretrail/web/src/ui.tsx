@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { css } from "./theme.ts";
 import { href, pk, send, useShared } from "./api.ts";
+import { usePull } from "./frame.tsx";
 
 /** One color per evidence item, always with the letter, and always the same one. */
 export function itemColor(boot: any, letter: string) { void boot; return css(`c${((letter.charCodeAt(0) - 65) % 5) + 1}`); }
@@ -20,9 +21,9 @@ export function ProofLinks({ proofs }: { proofs: { label: string; item?: string;
 }
 export function Panel({ title, right, children, body = true }: { title: ReactNode; right?: ReactNode; children: ReactNode; body?: boolean }) { return <section className="panel"><header><h2>{title}</h2>{right}</header>{body ? <div className="body">{children}</div> : children}</section>; }
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null), pull = usePull();
   useEffect(() => { const before = document.activeElement as HTMLElement; box.current?.querySelector<HTMLElement>("input,textarea,select,button.main")?.focus(); const f = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }; addEventListener("keydown", f, true); return () => { removeEventListener("keydown", f, true); before?.focus?.(); }; }, []);
-  return <div className={`modal ${wide ? "wide" : ""}`} role="dialog" aria-modal="true" aria-label={title} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}><div className="panel" ref={box}><header><h2>{title}</h2><button className="btn quiet small" onClick={onClose}>Close <kbd>Esc</kbd></button></header>{children}</div></div>;
+  return <div className={`modal ${wide ? "wide" : ""}`} role="dialog" aria-modal="true" aria-label={title} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}><div className="panel" ref={box} style={pull.style}><header onPointerDown={pull.onPointerDown}><h2>{title}</h2><button className="btn quiet small" onClick={onClose}>Close <kbd>Esc</kbd></button></header>{children}</div></div>;
 }
 /** A button that runs something, shows that it runs, and says what went wrong. */
 export function Act({ run, children, className = "", disabled, title }: { run: () => Promise<unknown>; children: ReactNode; className?: string; disabled?: boolean; title?: string }) {

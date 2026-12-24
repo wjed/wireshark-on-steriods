@@ -151,3 +151,14 @@ Last full rehearsal: December 23, 2026, evening, with the five files dropped ont
 | Opening faster | Tried and dropped, because measured slower: taking decoded parts in while others decode (58 s instead of 47 s), and writing packet references in one join instead of an update (59 s) | stays as it was |
 | Roles | A role counts only in the case windows, where it can be seen. Elsewhere the person at the screen is the analyst | done |
 | 3D | Follow a finding: its connections light up, everything else steps back | done |
+
+## Round eight: windows that move, and a case worth telling
+
+| What | Done when | State |
+|---|---|---|
+| Windows | Every window over the packets, every Statistics window and every dialog can be pulled by its title. The first two also resize from all edges, and views remember their place (`frame.tsx`) | done, tested with a real mouse pointer |
+| Beside the list | A view that was put aside stays open while its links change the list | done |
+| Operation Amber Heron | A museum theft in five recordings (`generator/heist.py`). The log of the door system names the night guard. The packets show another computer, steered from outside, using his account while he signs in from his own desk | done |
+| New detectors | `actions.ts`: steady streams that stop, controllers switched outside of all routine, one account on two computers, chats that can be read. They know nothing of the case. Limits are in `ACTION_LIMITS` | done. The two older cases bring no new alert from them |
+| Small edition | The same case as samples 14 to 18, for everyone who has the program | done |
+| Pictures | A recovered picture can be shown, only on request, and the custody log keeps who did | done |

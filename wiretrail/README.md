@@ -35,6 +35,7 @@ The window is Wireshark's: the same menus, toolbar, colors and keys. What Wiresh
 | **3D** | Through time: devices in the middle, servers around them, time going up, and what repeats becomes a ladder. Play shows the traffic moving. Choose an address, and everything else steps back. Landscape: one row for each device, as high as what it sent. Ports: every connection as a point, where a port scan draws a line across the network |
 | **Find anywhere** | Ctrl+Shift+F: one word, looked for in devices, names, files, accounts, alerts, Zeek lines and packets |
 | **Overview** | Charts that build themselves. Every bar is a filter |
+| **What people and machines did** | Steady streams that stop, such as cameras. Commands to door and machine controllers (Modbus) that are outside of all routine, and which computer asked for them. One account used on two computers at once. Chats (IRC) as a transcript, each line with its packet. And whether orders came from outside just before |
 | **Compare Captures** | File, Merge puts several captures into one list, in order of time. If they recorded the same event, the same packets are recognized, also behind a router that changed the addresses. Then Statistics, Compare Captures shows when each one recorded, whose clock is wrong and by how much, which packets one recorder missed, and what changed between two days. Clocks are lined up on request, in the results only, and it can be taken back |
 | **Packets** | Wireshark's window over the whole case: packet list, details and bytes, display filters with completion, right-click menus, follow stream, coloring rules, any field as a column, Statistics, I/O graphs, stream graphs, expert information. Drop any capture on it to open it |
 | **Zeek logs** | The real Zeek reads the released packets. Every line of every log opens the packets it came from, and shows which packet field each value stands for |
@@ -71,7 +72,8 @@ Evidence and results are in `wiretrail-data`, next to the repository folder. Eve
 node tools/build.mjs
 node dist/tests.mjs unit     seconds
 node dist/tests.mjs case     a small case end to end: filters by both routes, sealing, tampering, the service
-node dist/tests.mjs full     both finished demonstration cases against their truth files, and the speed limits
+node dist/tests.mjs heist    the museum case in its small edition, every finding against what really happened
+node dist/tests.mjs full     the finished demonstration cases against their truth files, and the speed limits
 node dist/tests.mjs native <case>      coloring, hierarchy, conversations, endpoints and expert notes against tshark
 node dist/tests.mjs merge              one event from three recorders with known clock errors and losses
 node dist/tests.mjs transform <case>   Zeek against Wireshark, the lock, and every pipeline

@@ -39,10 +39,12 @@ export function parseRoute(): Route {
   return { caseId, screen: screen || "board", params: new URLSearchParams(q) };
 }
 export const href = (caseId: string, screen: string, params: Record<string, string | number | undefined> = {}) => { const q = qs(params); return `#/${caseId}/${screen}${q ? "?" + q : ""}`; };
+/** A view that stays open beside the list keeps its own address, while the list goes on to another. */
+export const RouteCtx = createContext<Route | null>(null);
 export function useRoute() {
-  const [r, set] = useState(parseRoute);
+  const own = useContext(RouteCtx), [r, set] = useState(parseRoute);
   useEffect(() => { const f = () => set(parseRoute()); addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
-  return r;
+  return own ?? r;
 }
 
 export interface Shared {

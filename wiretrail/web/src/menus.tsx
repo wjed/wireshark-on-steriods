@@ -1,5 +1,6 @@
 // Menu bar, context menu, command finder, and windows that float over the screen like Wireshark's.
 // SPDX-License-Identifier: GPL-2.0-or-later
+import { Edges, follow, onControl, resize, within, type Rect } from "./frame.tsx";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { allCommands, command, items, run, useCommandList, type Entry, type Menu } from "./commands.ts";
 
@@ -43,8 +44,12 @@ export function Palette({ close }: { close: () => void }) {
 export interface Win { id: string; title: string; body: ReactNode; w?: number; h?: number }
 let place = 0;
 export function FloatWindow({ win, close, front, z }: { win: Win; close: () => void; front: () => void; z: number }) {
-  const [r, set] = useState(() => { const w = Math.min(innerWidth - 40, win.w ?? 900), h = Math.min(innerHeight - 130, win.h ?? 540), k = (place++ % 6) * 24; return { x: Math.max(10, (innerWidth - w) / 2 - 40 + k), y: Math.max(56, (innerHeight - h) / 2 - 40 + k), w, h }; }), box = useRef<HTMLDivElement>(null);
-  const drag = (how: "move" | "size") => (e: React.PointerEvent) => { if ((e.target as HTMLElement).closest("button")) return; e.preventDefault(); front(); const s = { ...r, px: e.clientX, py: e.clientY }; const mv = (x: PointerEvent) => { const dx = x.clientX - s.px, dy = x.clientY - s.py; set(how === "move" ? { ...r, x: Math.max(-s.w + 120, Math.min(innerWidth - 90, s.x + dx)), y: Math.max(20, Math.min(innerHeight - 60, s.y + dy)) } : { ...r, w: Math.max(420, s.w + dx), h: Math.max(220, s.h + dy) }); }; addEventListener("pointermove", mv); addEventListener("pointerup", () => removeEventListener("pointermove", mv), { once: true }); };
+  const area = () => ({ w: innerWidth, h: innerHeight });
+  const [r, put] = useState<Rect>(() => { const w = Math.min(innerWidth - 40, win.w ?? 900), h = Math.min(innerHeight - 130, win.h ?? 540), k = (place++ % 6) * 24; return { x: Math.max(10, (innerWidth - w) / 2 - 40 + k), y: Math.max(56, (innerHeight - h) / 2 - 40 + k), w, h }; }), box = useRef<HTMLDivElement>(null), before = useRef<Rect | null>(null);
+  const set = (v: Rect) => put(within(v, area(), 20));
+  const drag = (how: string) => (e: React.PointerEvent) => { if (e.button || (how === "move" && onControl(e))) return; if (how !== "move") e.preventDefault(); front(); const s = r; if (how !== "move") before.current = null; follow(e, (dx, dy) => { before.current = null; set(how === "move" ? { ...s, x: s.x + dx, y: s.y + dy } : resize(s, how, dx, dy)); }); };
+  const large = () => { if (before.current) { set(before.current); before.current = null; } else { before.current = r; set({ x: 22, y: 60, w: innerWidth - 44, h: innerHeight - 130 }); } };
+  useEffect(() => { const f = () => put((v) => within(v, area(), 20)); addEventListener("resize", f); return () => removeEventListener("resize", f); }, []);
   useEffect(() => { box.current?.focus(); }, []);
-  return <div ref={box} className="win" role="dialog" aria-label={win.title} tabIndex={-1} style={{ left: r.x, top: r.y, width: r.w, height: r.h, zIndex: z }} onMouseDownCapture={front} onKeyDown={(e) => { if (e.key === "Escape" && !/INPUT|SELECT/.test((e.target as HTMLElement).tagName)) { e.stopPropagation(); close(); } }}><header onPointerDown={drag("move")}><b>{win.title}</b><button className="btn quiet small" aria-label="Close window" onClick={close}>{"\u2715"}</button></header><div className="wbody">{win.body}</div><i className="grip" onPointerDown={drag("size")} /></div>;
+  return <div ref={box} className="win" role="dialog" aria-label={win.title} tabIndex={-1} style={{ left: r.x, top: r.y, width: r.w, height: r.h, zIndex: z }} onMouseDownCapture={front} onKeyDown={(e) => { if (e.key === "Escape" && !/INPUT|SELECT/.test((e.target as HTMLElement).tagName)) { e.stopPropagation(); close(); } }}><header onPointerDown={drag("move")} onDoubleClick={(e) => { if (!onControl(e)) large(); }}><b>{win.title}</b><button className="btn quiet small" aria-label="Close window" onClick={close}>{"\u2715"}</button></header><div className="wbody">{win.body}</div><Edges begin={drag} /><i className="grip" /></div>;
 }

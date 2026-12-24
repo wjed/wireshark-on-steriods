@@ -17,6 +17,8 @@ const has = (c: Case, detector: string) => c.analysis!.alerts.some((a) => a.dete
 const PROMISES: Record<string, (c: Case) => void> = {
   "01": (c) => { assert.ok(c.items[0].split!.kept > 40_000); assert.deepEqual(c.analysis!.alerts.filter((a) => a.severity !== "low").map((a) => a.title), [], "an ordinary morning must not alarm anybody"); },
   "02": (c) => assert.ok(has(c, "checkin")),
+  // Opened directly, without titles, authority or corrected clocks, it still has to tell the whole story.
+  "14": (c) => { for (const d of ["program", "checkin", "scan", "upload", "silence", "control", "account"]) assert.ok(c.analysis!.alerts.some((x) => x.detector === d && x.severity === "serious"), d); assert.ok(c.analysis!.talks!.flatMap((t) => t.lines).some((l) => l.text.startsWith("bird is in the bag"))); assert.ok(c.analysis!.story.some((e) => /go silent.*MHM-FAC-02/.test(e.title))); assert.ok(c.analysis!.files.some((f) => f.name === "heron_room_12.jpg")); assert.equal(c.analysis!.calls.length, 1); },
   "03": (c) => { assert.ok(has(c, "program")); assert.ok(c.analysis!.files.some((f) => f.program && f.sha256.length === 64)); },
   "04": (c) => assert.ok(has(c, "scan")),
   "05": (c) => assert.ok(has(c, "password") && c.analysis!.accounts.some((a) => a.clear)),
@@ -42,7 +44,7 @@ async function open(files: string[], look: (c: Case) => void) {
 export async function sampleTests(only = "") {
   const check = (name: string, run: () => unknown) => (name.includes(only) ? checkOne(name, run as () => Promise<void>) : Promise.resolve());
   const list = samples();
-  await check("ten samples are there, each with a description", () => assert.ok(list.length === 10 && list.every((s) => s.title && s.look && s.size > 1000)));
+  await check("eleven samples are there, each with a description", () => assert.ok(list.length === 11 && list.every((s) => s.title && s.look && s.size > 1000)));
   for (const s of list) await check(`sample ${s.file}`, () => open((s.files ?? [s.file]).map((f) => path.join(FOLDER, f)), PROMISES[s.file.slice(0, 2)]));
   await check("samples 02 and 09 together: the same computer in two networks", () => open(["02-check-ins.pcapng", "09-shared-wifi.pcapng"].map((f) => path.join(FOLDER, f)), (c) => { const m = c.analysis!.matches.find((x) => x.a.item !== x.b.item && x.confidence !== "low"); assert.ok(m, "no match"); }));
   await check("while a capture is still being decoded, its packets can be read, and they equal the final ones", async () => {

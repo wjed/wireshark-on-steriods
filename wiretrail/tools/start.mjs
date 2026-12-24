@@ -15,9 +15,9 @@ if (await fetch(`http://127.0.0.1:${port}/`).then((r) => r.text()).then((t) => t
 }
 if (!fs.existsSync(path.join(root, "node_modules"))) { console.log("First start: fetching the parts Wiretrail is built from. This is the only step that needs a network."); if (spawnSync("npm", ["ci"], { cwd: root, stdio: "inherit", shell: true }).status) process.exit(1); }
 if (!fs.existsSync(path.join(root, "dist", "server.mjs")) || !fs.existsSync(path.join(root, "dist", "web", "index.html"))) node(["tools/build.mjs"], "Building the app.");
-const demo = path.join(data, "demo", "silent-harbor");
-if (!fs.existsSync(path.join(demo, "truth.json"))) { console.log("First start: generating the demonstration evidence, about a minute."); if (spawnSync("python", [path.join(root, "generator", "generate.py"), "--case", "silent-harbor", "--out", demo], { stdio: "inherit" }).status) { console.error("The generator needs Python 3 with numpy, and openssl from Git for Windows."); process.exit(1); } }
-if (!fs.existsSync(path.join(data, "cases", "silent-harbor", "finished"))) node(["dist/cli.mjs", "demo"], "First start: working through the demonstration case, about two minutes.");
+const demo = path.join(data, "demo", "amber-heron");
+if (!fs.existsSync(path.join(demo, "truth.json"))) { console.log("First start: generating the demonstration evidence, about a minute."); if (spawnSync("python", [path.join(root, "generator", "generate.py"), "--case", "amber-heron", "--out", demo], { stdio: "inherit" }).status) { console.error("The generator needs Python 3 with numpy and pillow, and openssl from Git for Windows."); process.exit(1); } }
+if (!fs.existsSync(path.join(data, "cases", "amber-heron", "finished"))) node(["dist/cli.mjs", "demo"], "First start: working through the demonstration case, about two minutes.");
 const server = spawn(process.execPath, ["--no-warnings", "dist/server.mjs", "--open"], { cwd: root, stdio: "inherit" });
 server.on("exit", (code) => process.exit(code ?? 0));
 for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => server.kill(s));

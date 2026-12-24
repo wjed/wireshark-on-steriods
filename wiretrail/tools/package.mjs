@@ -17,6 +17,7 @@ fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 const copy = (from, to = from, filter = () => true) => fs.cpSync(path.isAbsolute(from) ? from : path.join(root, from), path.join(out, to), { recursive: true, filter });
 for (const f of [`${name}.exe`, "README.md", "package.json", "brand", "policy", "docs", "samples", "zeek"]) copy(f);
+fs.copyFileSync(path.join(root, "desktop", "wiretrail.ico"), path.join(out, "brand", "wiretrail.ico"));   // for shortcuts
 for (const f of ["server.mjs", "split-worker.mjs", "flow-worker.mjs", "print-worker.mjs", "search-worker.mjs", "cli.mjs", "web"]) copy(`dist/${f}`);
 for (const m of ["@duckdb/node-api", "@duckdb/node-bindings", "@duckdb/node-bindings-win32-x64", "detect-libc"]) copy(`node_modules/${m}`);
 fs.mkdirSync(path.join(out, "runtime"));

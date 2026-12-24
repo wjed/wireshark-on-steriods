@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Case } from "./case.ts";
+import { findTalks, type Talk } from "./actions.ts";
 import { detect, type Alert } from "./detect.ts";
 import { discard, inParallel, sharkd } from "./engine.ts";
 import { quote } from "./facts.ts";
@@ -22,7 +23,7 @@ export interface FileFact {
 export interface CallFact { id: string; item: string; from: string; to: string; ts: string; seconds: number; answered: boolean; audio: string; streams: number; filter: string; caller: string; callId: string; end: string }
 export interface AccountFact { item: string; service: string; user: string; host: string; client: string; num: number; ts: string; clear: boolean; secretLength: number; filter: string; /** For accounts named in a cookie: the browser that sent it, and when it did so last. */ agent?: string; until?: string }
 export interface Analysis {
-  version: number; at: string; files: FileFact[]; calls: CallFact[]; accounts: AccountFact[]; alerts: Alert[]; matches: Match[]; links: Links; /** Missing in cases that were analyzed before captures could be compared. */ merge?: Merge; story: StoryEvent[]; notes: string[]; seconds: Record<string, number>;
+  version: number; at: string; files: FileFact[]; calls: CallFact[]; accounts: AccountFact[]; alerts: Alert[]; matches: Match[]; links: Links; /** Missing in cases that were analyzed before captures could be compared. */ merge?: Merge; /** Missing in cases that were analyzed before chats could be read. */ talks?: Talk[]; story: StoryEvent[]; notes: string[]; seconds: Record<string, number>;
 }
 
 export async function prove(c: Case, filter: string): Promise<Proof> {
@@ -67,6 +68,9 @@ async function tables(c: Case) {
   await run(`DELETE FROM ipnames WHERE name IS NULL OR name = ''`);
   // A hardware address that speaks for many network addresses is a router, not a device. In a small capture two are enough, if one of them is public.
   await run(`CREATE OR REPLACE TABLE macs AS SELECT item, eth_src mac, count(DISTINCT src)::INTEGER addresses, (count(DISTINCT src) > 4 OR (count(DISTINCT src) > 1 AND bool_or((src LIKE '%.%' OR src LIKE '%:%:%') AND NOT regexp_matches(src, '^([0-9a-f]{2}:){5}[0-9a-f]{2}$') AND src NOT IN ('0.0.0.0') AND NOT ${isPrivate("src")}))) AS router, min(ts) t0, max(ts) t1, count(*)::INTEGER packets FROM packets WHERE eth_src IS NOT NULL GROUP BY 1,2`);
+  // The same if it speaks for devices of two different inside networks at the same time.
+  await run(`UPDATE macs SET router=true WHERE NOT router AND (item, mac) IN (WITH s AS (SELECT item, eth_src mac, src, regexp_extract(src, '^(\\d+\\.\\d+\\.\\d+)\\.', 1) net, min(ts) t0, max(ts) t1 FROM packets WHERE eth_src IS NOT NULL AND ip_src IS NOT NULL AND ${isPrivate("src")} GROUP BY 1,2,3)
+    SELECT x.item, x.mac FROM s x JOIN s y ON y.item=x.item AND y.mac=x.mac AND y.net > x.net AND y.t0 < x.t1 AND x.t0 < y.t1)`);
   await run(`CREATE OR REPLACE TABLE leases AS SELECT item, COALESCE(split_part(dhcp_hw_mac_addr, '\x1f', 1), eth_src) mac, dhcp_option_hostname AS name, min(num) num, count(*)::INTEGER n FROM packets WHERE dhcp_option_hostname IS NOT NULL GROUP BY 1,2,3`);
   await run(`CREATE OR REPLACE TABLE hosts AS WITH s AS (
       SELECT item, src ip, mode(eth_src) mac, count(*)::INTEGER po, sum(len)::BIGINT bo, min(ts) t0, max(ts) t1, max(flag)::INTEGER flag FROM packets WHERE src LIKE '%.%' OR src LIKE '%:%:%' GROUP BY 1,2),
@@ -296,8 +300,9 @@ export async function analyze(c: Case): Promise<Analysis> {
   const links = await step("links", () => findLinks(c));
   const merge = await step("same packets", () => matchCaptures(c).catch((e) => { notes.push(`The captures could not be compared packet by packet: ${(e as Error).message.split("\n")[0]}`); return undefined; }));
   const matches = await step("match", () => matchDevices(c, accounts, links));
-  const found = { files, calls, accounts, matches, links };
+  const talks = await step("chats", async () => findTalks(c, await hostNames(c), notes));
+  const found = { files, calls, accounts, matches, links, talks };
   const alerts = await step("detect", () => detect(c, found));
   const story = await step("story", () => tellStory(c, { ...found, alerts }));
-  return { version: 1, at: new Date().toISOString(), files, calls, accounts, alerts, matches, links, merge, story, notes, seconds };
+  return { version: 1, at: new Date().toISOString(), files, calls, accounts, alerts, matches, links, merge, talks, story, notes, seconds };
 }

@@ -234,7 +234,7 @@ on("GET", "/cases/:id/object/:sha", async (x) => {
   need(x.role, ["analysis", "review"], "save a recovered file");
   const c = await openCase(x.p[0]), f = c.analysis?.files.find((v) => v.sha256 === x.p[1]);
   if (!f) throw new CaseError("There is no such file.", 404);
-  c.custody.add(x.role, "Recovered file saved out of the case", f.item, { name: f.name, sha256: f.sha256 });
+  c.custody.add(x.role, q(x, "look") ? "Recovered picture looked at" : "Recovered file saved out of the case", f.item, { name: f.name, sha256: f.sha256 });
   file(x, fs.readFileSync(path.join(c.dir, "derived", "objects", f.sha256)), "application/octet-stream", `${f.sha256.slice(0, 16)}.recovered`);
 });
 on("POST", "/cases/:id/export", async (x) => {

@@ -1,7 +1,7 @@
 # Wiretrail demo scenarios. Everything here is made up.
 # Copyright 2026 the Wiretrail authors
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Two invented cases. Addresses, names and phone numbers come only from the ranges that are
+"""Three invented cases. Addresses, names and phone numbers come only from the ranges that are
 reserved for examples (RFC 5737, RFC 2606, RFC 7042, 555-0100 to 555-0199)."""
 
 SITES = ["www.lanternweekly.example", "docs.papertrail.example", "maps.northroute.example",
@@ -97,4 +97,48 @@ COPPER_LANTERN = {
     "authority": {"home_end": "2026-04-18T00:00:00"},
 }
 
-SCENARIOS = {s["id"]: s for s in (SILENT_HARBOR, COPPER_LANTERN)}
+# A museum, a night guard, and eight minutes without cameras. Told by heist.py.
+AMBER_HERON = {
+    "id": "amber-heron", "script": "heist",
+    "name": "Operation Amber Heron",
+    "summary": "A jeweled bird vanished from the fictional Marlow House Museum at 02:11. The door log names the night guard.",
+    "question": "Did the guard do it? If not, who did, and where is the Heron now?",
+    "seed": 20260516,
+    "company": "Marlow House Museum",
+    "prefix": "MHM", "domain": "marlowhouse.example",
+    "lan": "10.60.10.", "servers": "10.60.1.", "building": "10.60.20.", "guests": "10.60.50.", "office": "10.88.0.",
+    "wan": "203.0.113.17",
+    "start": "2026-05-11T05:00:00", "days": 6, "weekend": [5, 6],
+    "machines": 26, "browse_sessions": 3600, "updater": 600, "updater_name": "patch.quillsoft.example", "updater_ip": "192.0.2.25",
+    "backup": {"at": "23:00", "mb": 30, "name": "safe.deepcellar.example", "ip": "203.0.113.210"},
+    "it_scan": {"at": "04:20", "ports": 40},
+    "laptop": {"name": "MHM-FAC-02", "ip": "10.60.10.52", "mac": "00:00:5e:00:53:d2", "agent": "agent-1",
+               "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Fernbrowser/117.0.2"},
+    "guard": {"name": "MHM-SEC-01", "ip": "10.60.10.12", "mac": "00:00:5e:00:53:d1", "user": "r.okafor", "password": "Night-Owl-12", "day": "m.castellan"},
+    "download": {"at": "2026-05-11T10:26:10", "host": "get.thermoview-support.example", "ip": "192.0.2.44",
+                 "path": "/patch/ThermoView-Patch-3.1.exe", "size": 1_180_000},
+    "checkin": {"from": "2026-05-11T10:41:00", "every": 240, "jitter": 8, "host": "telemetry.climate-sync.example", "ip": "198.51.100.23"},
+    "scan": {"at": "2026-05-12T22:04:00", "ports": [21, 80, 445, 502, 554], "hosts": 120},
+    "ftp": {"server": "10.60.1.20", "name": "MHM-FILES", "user": "facilities", "password": "Boiler-Room-3"},
+    "file": {"name": "gallery_3_floorplan_and_alarm_zones.zip", "size": 14_000_000},
+    "upload": {"at": "2026-05-13T01:40:00", "host": "drop.paperlantern.example", "ip": "203.0.113.150", "rate": 2.6e6},
+    "relay": {"from": "2026-05-12T12:00:00", "to": "2026-05-16T12:00:00"},
+    "building_window": ["2026-05-13T20:00:00", "2026-05-16T09:00:00"],
+    "scout": {"from": "2026-05-13T13:20:00", "ip": "10.60.50.23", "mac": "3e:5c:90:1b:44:07"},
+    "motel": {"from": "2026-05-16T02:40:00", "to": "2026-05-16T11:00:00", "join": "2026-05-16T03:04:30", "ip": "10.88.0.31", "mac": "6a:21:d7:03:be:95",
+              "wan": "198.51.100.66", "devices": 14, "clock_slow": 220, "name": "LT-FINCH",
+              "browser": "Mozilla/5.0 (X11; Linux x86_64) Tidebrowser/8.1"},
+    "mail": {"at": "2026-05-16T03:21:00", "host": "post.driftwood.example", "ip": "192.0.2.91", "user": "j.ferriman", "password": "tidewater-9",
+             "to": "curator@velvetmarch.example", "subject": "the heron",
+             "body": "The bird is safe and dry. Picture attached. Pier 14, Sunday 23:00. Bring the other half and come alone."},
+    "call": {"after": 900, "seconds": 44, "server": "192.0.2.60", "media": "192.0.2.61", "from": "5550128", "to": "5550173", "domain": "line.cedarvoice.example",
+             "voice": ["This is a demonstration recording. It is computer speech, and the story is made up. The bird is safe. Pier fourteen. Sunday, eleven at night.",
+                       "This is the other side of the demonstration call. Pier fourteen. Sunday, eleven at night. I will bring the rest. End of recording."]},
+    "news": {"host": "www.harborledger.example", "ip": "198.51.100.140", "cookie": "hl_reader=5be07c91a4d2f3380e"},
+    "home": {"ip": "198.51.100.231", "from": "2026-05-11T07:00:00", "to": "2026-05-16T20:00:00", "delay": 7.4},
+    "dns": {"ns": "192.0.2.53"}, "forward": {"ip": "192.0.2.151"}, "crew": {"tumbler": "192.0.2.118", "ferry": "203.0.113.77"},
+    "away": ["2026-05-01T00:00:00", "2026-05-01T00:00:01"],
+    "authority": {"home_end": "2026-05-16T12:00:00"},
+}
+
+SCENARIOS = {s["id"]: s for s in (AMBER_HERON, SILENT_HARBOR, COPPER_LANTERN)}

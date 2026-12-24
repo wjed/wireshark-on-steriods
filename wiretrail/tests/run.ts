@@ -1,7 +1,8 @@
 // All tests. SPDX-License-Identifier: GPL-2.0-or-later
 //   node dist/tests.mjs unit              seconds
 //   node dist/tests.mjs case              a small generated case, end to end (about 2 minutes)
-//   node dist/tests.mjs full [case]       the two finished demo cases against their truth files
+//   node dist/tests.mjs heist             the museum case in its small edition, against what really happened (about 1 minute)
+//   node dist/tests.mjs full [case]       the finished demo cases against their truth files
 //   node dist/tests.mjs any 40/0           every 40th sample capture through every screen
 //   node dist/tests.mjs volume <file>      one huge capture: how long everything takes
 //   node dist/tests.mjs samples             each sample shows what its description promises
@@ -19,6 +20,7 @@ import { volumeTest } from "./volume.ts";
 import { caseTests, serviceTests } from "./case.ts";
 import { Case } from "../server/src/case.ts";
 import { flowTests } from "./flow.ts";
+import { heistTests } from "./heist.ts";
 import { leadTests } from "./leads.ts";
 import { nativeTests } from "./native.ts";
 import { tally } from "./check.ts";
@@ -49,6 +51,14 @@ else if (what === "merge") await mergeTests();
 else if (what === "look") await look(process.argv.slice(3));
 else if (what === "leads") { const c = await Case.open(arg); await leadTests(c, JSON.parse(fs.readFileSync(path.join(DATA, "demo", arg, "truth.json"), "utf8"))); await sharkd.forget(""); c.close(); }
 else if (what === "transform") { const c = await Case.open(arg); await transformTests(c); await sharkd.forget(""); c.close(); }
+else if (what === "heist") {
+  const folder = path.join(DATA, "demo", "heist-small");
+  spawnSync("python", [path.join(ROOT, "generator", "generate.py"), "--case", "amber-heron", "--scale", "0", "--out", folder], { stdio: ["ignore", "ignore", "inherit"] });
+  spawnSync(process.execPath, ["--no-warnings", path.join(ROOT, "dist", "cli.mjs"), "demo", folder, "test-heist"], { stdio: ["ignore", "ignore", "inherit"] });
+  await heistTests("test-heist", folder, true);
+  await sharkd.forget("");
+  fs.rmSync(path.join(DATA, "cases", "test-heist"), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+} else if (what === "full" && (arg === "1/1" || arg === "amber-heron")) { await heistTests("amber-heron", path.join(DATA, "demo", "amber-heron"), false); if (arg === "1/1") for (const id of ["silent-harbor", "copper-lantern"]) await caseTests(id, path.join(DATA, "demo", id, "truth.json"), true); }
 else if (what === "full") for (const id of ["silent-harbor", "copper-lantern"].filter((x) => arg === "1/1" || x === arg)) await caseTests(id, path.join(DATA, "demo", id, "truth.json"), true);
 else if (what === "split") {
   const r = await splitTest(arg), known = JSON.parse(fs.readFileSync(path.join(ROOT, "tests", "split-known.json"), "utf8")).files;

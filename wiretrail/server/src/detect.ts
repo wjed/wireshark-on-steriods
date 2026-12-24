@@ -7,6 +7,7 @@ import { spell, type Case } from "./case.ts";
 import { quote } from "./facts.ts";
 import { clockCheck, type Links } from "./links.ts";
 import type { Match } from "./match.ts";
+import { detectActions, type Talk } from "./actions.ts";
 
 export const LIMITS = {
   checkinConnections: 12, checkinRegular: 0.7, checkinSpread: 0.15, checkinMin: 20, checkinMax: 21600, manyDevices: 5,
@@ -23,15 +24,15 @@ export interface Alert {
   item: string; who: string; whoName: string; other: string; otherName: string; start: string; end: string; facts: Fact[]; proof: Proof; data: Record<string, any>;
   /** Other captures that recorded the very same packets. */ also?: string[];
 }
-export interface Found { files: FileFact[]; calls: CallFact[]; accounts: AccountFact[]; matches: Match[]; links: Links }
+export interface Found { files: FileFact[]; calls: CallFact[]; accounts: AccountFact[]; matches: Match[]; links: Links; talks: Talk[] }
 
 export const DETECTORS: Record<string, string> = {
   checkin: "Regular check-ins", upload: "Unusual upload", dns: "Data hidden in DNS", scan: "Port scan", password: "Password in the clear", program: "Program download",
-  samefile: "Same file again", call: "Phone call", newserver: "Server never seen before", near: "Contact at the same moment", sameconn: "One connection, two captures", formfile: "File sent by web form", message: "Message sent by web form",
+  samefile: "Same file again", call: "Phone call", newserver: "Server never seen before", near: "Contact at the same moment", sameconn: "One connection, two captures", formfile: "File sent by web form", message: "Message sent by web form", silence: "Steady stream stops", control: "Doors and machines switched", account: "One account, two computers", chat: "Readable chat",
 };
 /** How the MITRE ATT&CK catalog names such behavior, if it was an attack. A number to look up, not a verdict. */
 export const TECHNIQUES: Record<string, [string, string][]> = {
-  checkin: [["T1071", "Application Layer Protocol"]], upload: [["TA0010", "Exfiltration"]], dns: [["T1071.004", "Application Layer Protocol: DNS"], ["T1048", "Exfiltration Over Alternative Protocol"]], scan: [["T1046", "Network Service Discovery"]], program: [["T1105", "Ingress Tool Transfer"]], formfile: [["T1567", "Exfiltration Over Web Service"]],
+  checkin: [["T1071", "Application Layer Protocol"]], upload: [["TA0010", "Exfiltration"]], dns: [["T1071.004", "Application Layer Protocol: DNS"], ["T1048", "Exfiltration Over Alternative Protocol"]], scan: [["T1046", "Network Service Discovery"]], program: [["T1105", "Ingress Tool Transfer"]], formfile: [["T1567", "Exfiltration Over Web Service"]], silence: [["T0815", "Denial of View (industrial control)"]], control: [["T0855", "Unauthorized Command Message (industrial control)"]], account: [["T1078", "Valid Accounts"]],
 };
 const BASE: Record<Severity, number> = { serious: 100, notable: 50, low: 10 };
 export const mb = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)} MB` : n >= 1e3 ? `${(n / 1e3).toFixed(0)} KB` : `${n} bytes`);
@@ -282,6 +283,8 @@ export async function detect(c: Case, found: Found): Promise<Alert[]> {
       filter: `wr.item == "${letter}" && frame.number == ${r.num}`, data: { to: m.to, host: r.host, uri: r.uri, user: users.length === 1 ? users[0] : undefined, accounts: users },
     });
   }
+
+  await detectActions(c, add, name, found.talks);
 
   // Phone calls ----------------------------------------------------------------------------------
   for (const x of found.calls) {

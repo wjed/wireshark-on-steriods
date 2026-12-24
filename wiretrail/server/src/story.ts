@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { hostNames, prove, type Proof } from "./analysis.ts";
 import type { Case } from "./case.ts";
-import { clock, mb, type Alert, type Found } from "./detect.ts";
+import { clock, mb, plural, type Alert, type Found } from "./detect.ts";
 
 export interface StoryEvent {
-  id: string; time: string; end: string; title: string; text: string; severity: "serious" | "notable"; items: string[]; alerts: string[]; proofs: { label: string; item: string; proof: Proof }[]; match?: string; call?: string; files: string[];
+  id: string; time: string; end: string; title: string; text: string; severity: "serious" | "notable"; items: string[]; alerts: string[]; proofs: { label: string; item: string; proof: Proof }[]; match?: string; call?: string; files: string[]; /** What was written, if it is a chat. */ chat?: { item: string; num: number; ts: string; who: string; text: string }[];
 }
 
 export async function tellStory(c: Case, found: Found & { alerts: Alert[] }): Promise<StoryEvent[]> {
@@ -32,19 +32,44 @@ export async function tellStory(c: Case, found: Found & { alerts: Alert[] }): Pr
 
   const paused = (item: string, ip: string, at: string) => { const p = alerts.find((x) => x.detector === "checkin" && x.item === item && x.who === ip)?.data.pause; return p && BigInt(p.from) <= BigInt(at) && BigInt(p.to) >= BigInt(at) ? ` This falls into the ${p.length} in which the check-ins in item ${item} paused.` : ""; };
 
+  // A login that is part of a larger finding is not told again on its own.
+  const taken = alerts.filter((x) => x.detector === "account");
+  for (const p of alerts.filter((x) => x.detector === "password")) if (taken.some((t) => t.item === p.item && p.data.host.split(":")[0] === t.other && [t.who, t.data.usual].includes(p.who))) used.add(p.id);
+
   // A device that turns up in a second capture.
   for (const m of found.matches.filter((x) => x.confidence === "high" && x.a.mac && x.b.mac && x.a.mac !== x.b.mac)) {
-    const first = await c.facts.one<{ t: string; n: number }>(`SELECT min(ts)::VARCHAR t, min(num) n FROM packets WHERE item=${c.names.item(m.b.item)} AND src='${m.b.ip}'`);
+    const first = await c.facts.one<{ t: string; n: number }>(`SELECT min(ts)::VARCHAR t, min(num) n FROM packets WHERE item=${c.names.item(m.b.item)} AND src='${m.b.ip}'`), stay = await c.facts.one<{ a: string; b: string }>(`SELECT min(ts)::VARCHAR a, max(ts)::VARCHAR b FROM packets WHERE item=${c.names.item(m.a.item)} AND src='${m.a.ip}'`);
+    const visit = Number(BigInt(stay.b) - BigInt(stay.a)) / 3600e9 < 24 ? ` In item ${m.a.item} it was there only from ${clock(stay.a)} to ${clock(stay.b).slice(11)}.` : "";
     const proof = m.for.flatMap((s) => s.proofs.map((p) => ({ s, p })));
     const proofs = [];
     for (const { s, p } of proof.slice(0, 8)) proofs.push({ label: `${s.kind}, item ${p.item}`, item: p.item, proof: await prove(c, p.filter) });
     out.push({ id: `match-${m.id}`, time: first.t, end: first.t, severity: "serious", title: `A device calling itself ${m.b.name || m.b.ip} turns up in a second capture`, items: [m.a.item, m.b.item], alerts: [], files: [], match: m.id, proofs,
-      text: `A device in item ${m.b.item} is very likely the same one as ${m.a.name || m.a.ip} in item ${m.a.item}, although its hardware address is different (${m.b.mac} instead of ${m.a.mac}). What gives it away: ${m.for.slice(0, 4).map((s) => s.kind.replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())).join(", ")}. Confidence: ${m.confidence}.${paused(m.a.item, m.a.ip, first.t)}` });
+      text: `A device in item ${m.b.item} is very likely the same one as ${m.a.name || m.a.ip} in item ${m.a.item}, although its hardware address is different (${m.b.mac} instead of ${m.a.mac}). What gives it away: ${m.for.slice(0, 4).map((s) => s.kind.replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())).join(", ")}. Confidence: ${m.confidence}.${visit}${paused(m.a.item, m.a.ip, first.t)}` });
   }
 
   for (const a of alerts) {
     if (used.has(a.id) || a.detector === "samefile" || a.detector === "sameconn") continue;
     const near = (test: (b: Alert) => boolean, seconds: number) => alerts.filter((b) => !used.has(b.id) && b.id !== a.id && b.item === a.item && b.who === a.who && within(a.start, b.start, seconds) && test(b));
+    // Streams that stop, controllers that are switched and a borrowed account within a few minutes are one event.
+    if (["silence", "control", "account"].includes(a.detector)) {
+      const all = alerts.filter((b) => !used.has(b.id) && ["silence", "control", "account"].includes(b.detector) && Math.abs(Number(BigInt(b.start) - BigInt(a.start))) < 900e9), quiet = all.find((b) => b.detector === "silence"), turned = all.find((b) => b.detector === "control"), account = all.find((b) => b.detector === "account");
+      if (all.length > 1) {
+        const boss = turned?.data.boss || account?.who, bossName = turned?.data.boss ? turned.data.bossName : account?.data.name, parts = [quiet && `${plural(quiet.data.devices.length, "device")} ${quiet.data.devices.length === 1 ? "goes" : "go"} silent`, turned && `${plural(turned.data.outputs.length, "output")} of ${turned.otherName} ${turned.data.outputs.length === 1 ? "is" : "are"} switched`, !(quiet && turned) && account && `the account ${account.data.user} is used on two computers`].filter(Boolean).join(", ");
+        event(`story-${a.id}`, all, upper(`${parts}${boss ? `. The orders come from ${bossName}` : ""}`), [quiet, turned, account].filter((x) => x !== undefined).map((x) => x.sentence).join("\n"));
+        const e = out[out.length - 1]; e.time = all.map((x) => x.start).sort((x, y) => (BigInt(x) < BigInt(y) ? -1 : 1))[0];
+        continue;
+      }
+    }
+    if (a.detector === "chat") { event(`story-${a.id}`, [a], a.title, a.sentence, { chat: a.data.lines.map((l: any) => ({ item: a.item, ...l })) }); continue; }
+    // A message from a web page, with the login before it and the files that went with it.
+    if (["message", "formfile", "password"].includes(a.detector)) {
+      const all = alerts.filter((b) => !used.has(b.id) && b.item === a.item && b.who === a.who && Math.abs(Number(BigInt(b.start) - BigInt(a.start))) < 3600e9 && (b.detector === "message" || b.detector === "formfile" || (b.detector === "password" && b.data.service === "Web form"))), letter = all.find((b) => b.detector === "message" && b.data.to), sent = all.filter((b) => b.detector === "formfile"), login = all.find((b) => b.detector === "password" && b.data.host === letter?.data.host);
+      if (letter && sent.length && all.includes(a) && !alerts.some((b) => b.detector === "upload" && b.item === a.item && b.who === a.who && b.other === sent[0].other)) {
+        const files = sent.map((b) => found.files.find((x) => x.id === b.data.file)!).filter(Boolean), me = calls(a.item, a.who, a.whoName);
+        event(`story-${letter.id}`, [login, ...sent, letter].filter((x) => x !== undefined), upper(`${me} sends ${files.map((x) => x.name).join(", ")} and a message to ${letter.data.to}`), `${login ? `Someone at ${me} logged in to ${login.data.host} as ${login.data.user} and attached` : `${upper(me)} attached`} ${files.map((x) => `${x.name} (${mb(x.size)})`).join(", ")}. ${letter.sentence.slice(letter.sentence.indexOf("The text begins"))}`, { files: files.map((x) => x.id) });
+        continue;
+      }
+    }
     if (a.detector === "scan") {
       const login = near((b) => b.detector === "password", 3600 * 2)[0];
       const taken = login ? found.files.filter((f) => f.item === a.item && f.to === a.who && f.from === login.data.host && within(login.start, f.ts, 3600)) : [];

@@ -16,7 +16,7 @@ export async function takeIn(folder: string, id: string, opts: { decide?: boolea
   const log = opts.log ?? console.log;
   const sheet = JSON.parse(fs.readFileSync(path.join(folder, "case.json"), "utf8"));
   fs.rmSync(path.join(DATA, "cases", id), { recursive: true, force: true });
-  const c = await Case.open(id, { id, name: sheet.name, summary: sheet.summary, question: sheet.question, timeNote: sheet.timeNote, created: new Date().toISOString(), deliveryFolder: folder, demo: true, first: path.basename(folder) === "silent-harbor" });
+  const c = await Case.open(id, { id, name: sheet.name, summary: sheet.summary, question: sheet.question, timeNote: sheet.timeNote, created: new Date().toISOString(), deliveryFolder: folder, demo: true, first: path.basename(folder) === "amber-heron" });
   for (const i of sheet.items) c.expect(i);
   await Promise.all(c.items.map(async (i, n) => { await new Promise((r) => setTimeout(r, n * 30)); await c.receiveFile(i, path.join(folder, i.fileName), "intake"); }));
   await c.settled();
@@ -37,7 +37,7 @@ if (cmd === "analyze") {              // only the analysis again, for work on th
   await c.analyzeAll();
   show(c);
 } else if (cmd === "take-in" || cmd === "demo") {
-  const from = folder ?? path.join(DATA, "demo", "silent-harbor");
+  const from = folder ?? path.join(DATA, "demo", "amber-heron");
   const c = await takeIn(from, id ?? path.basename(from), { decide: true });
   if (zeekVersion()) { const z = await startZeek(c, "analysis"); console.log(`Zeek ${z.version}: ${z.lines.toLocaleString("en-US")} log lines in ${z.seconds.toFixed(0)} s, ${z.tied} of ${z.tieable} tied to their packets`); }
   fs.writeFileSync(path.join(DATA, "cases", c.info.id, "finished"), "");

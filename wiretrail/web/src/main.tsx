@@ -5,12 +5,13 @@ import "@fontsource/ibm-plex-mono/500.css";
 import "./style.css";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { asRole, Ctx, get, getPerson, href, qs, setApiRole, setPerson, send, useCase, useRoute, type Role } from "./api.ts";
+import { asRole, Ctx, RouteCtx, type Route, get, getPerson, href, qs, setApiRole, setPerson, send, useCase, useRoute, type Role } from "./api.ts";
 import { command, commandFor, INSIGHTS, menus, onProblem, showMenus, run, shortcuts, useCommands, type Entry } from "./commands.ts";
 import { ContextMenu, FloatWindow, MenuBar, Palette, type Win } from "./menus.tsx";
 import { Assistant } from "./screens/assistant.tsx";
 import { OpenDialog, type Local } from "./screens/open.tsx";
 import { Empty, Modal } from "./ui.tsx";
+import { aside, Sheet } from "./frame.tsx";
 import { Icon } from "./screens/icons.tsx";
 import { setTheme, theme, THEMES, type Theme } from "./theme.ts";
 import { Board } from "./screens/board.tsx";
@@ -65,7 +66,16 @@ function App({ boot }: { boot: any }) {
   const shell = (window as any).chrome?.webview;
   useEffect(() => { if (!shell) return; const f = (e: any) => { if (e.data?.open) void get(`/local-file?${qs({ path: e.data.open })}`).then((x) => setLocal({ ...x, path: e.data.open }), (x) => say(x.message, true)); }; shell.addEventListener("message", f); shell.postMessage("ready"); return () => shell.removeEventListener("message", f); }, []);
   const screen = (id: string) => ({ run: () => go(id) });
-  const packetsHome = () => { location.hash = packets.current; };
+  // A view that was put aside stays open while its links and the list are used. Closing it is the only way out.
+  const beside = useRef<Route | null>(null), seen = useRef<Route | null>(null), leaving = useRef(false), [, again] = useState(0);
+  if (seen.current !== route) {
+    seen.current = route;
+    if (route.screen !== "explore") beside.current = route;
+    else if (leaving.current || beside.current && (beside.current.caseId !== caseId || CASE.includes(beside.current.screen) || !aside(beside.current.screen))) beside.current = null;
+    leaving.current = false;
+  }
+  const shown = beside.current;
+  const packetsHome = () => { if (route.screen === "explore") { beside.current = null; again((n) => n + 1); } else { leaving.current = true; location.hash = packets.current; } };
   useCommands(Object.fromEntries(THEMES.map(([k]) => [`theme.${k}`, { run: () => dress(k), on: look === k }])));
   useCommands({
     "file.open": { run: () => setOpening([]) }, ...(shell ? { "file.quit": { run: () => shell.postMessage("quit") } } : {}), "file.case": { run: () => setOpen(true) }, "file.merge": { run: () => { if (!quick) { setRole("intake"); go("intake"); say("This is an evidence case. Register the capture here, with its authority, and it is merged with the others."); } else setMerging(true); }, off: !c.data || c.data.phase !== "idle", why: c.data ? "Wait until the captures are read" : "Open a capture first" }, "stats.captures": { run: () => go("captures"), off: (c.data?.items.filter((i: any) => i.split).length ?? 0) < 2, why: "There is only one capture. Add another with File, Merge" }, "file.add": { run: () => { setRole("intake"); go("intake"); } }, "file.objects": { run: () => go("entities", { kind: "file" }), off: !c.data }, palette: { run: () => setPalette(true) },
@@ -75,17 +85,17 @@ function App({ boot }: { boot: any }) {
     "help.keys": { run: () => win({ id: "keys", title: "Keyboard Shortcuts", w: 620, h: 620, body: <Keys /> }) }, "help.compare": screen("compare"), "help.about": screen("about"),
   });
   useEffect(() => {
-    const f = (e: KeyboardEvent) => { if (document.querySelector(".modal")) return; const id = commandFor(e); if (id && command(id)) { e.preventDefault(); run(id); } else if (e.key === "Escape" && !/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName) && document.querySelector(".sheet") && !document.querySelector(".win,.menu")) setTimeout(() => { if (!e.defaultPrevented) document.querySelector<HTMLElement>(".sheet>header .shut")?.click(); }, 0); };
+    const f = (e: KeyboardEvent) => { if (document.querySelector(".modal")) return; const id = commandFor(e); if (id && command(id)) { e.preventDefault(); run(id); } else if (e.key === "Escape" && !/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName) && document.querySelector(".sheet") && !document.querySelector(".win,.menu")) setTimeout(() => { if (!e.defaultPrevented) document.querySelector<HTMLElement>(".sheet>header .shut:not(.size)")?.click(); }, 0); };
     const over = (e: DragEvent) => e.preventDefault(), drop = (e: DragEvent) => { if (e.defaultPrevented) return; e.preventDefault(); if (e.dataTransfer?.files.length) setOpening([...e.dataTransfer.files]); };
     addEventListener("keydown", f); addEventListener("dragover", over); addEventListener("drop", drop);
     return () => { removeEventListener("keydown", f); removeEventListener("dragover", over); removeEventListener("drop", drop); };
   }, []);
   const packets = useRef(href(caseId, "explore"));
   if (route.screen === "explore") packets.current = location.hash; else if (!packets.current.startsWith(`#/${caseId}/`)) packets.current = href(caseId, "explore");
-  const { brand } = boot, all = [...SCREENS, ...MORE], Screen = all.find((x) => x[0] === route.screen)?.[2];
+  const { brand } = boot, all = [...SCREENS, ...MORE], Screen = all.find((x) => x[0] === shown?.screen)?.[2], heading = all.find((x) => x[0] === shown?.screen)?.[1] ?? "";
   const label = (x: any) => `${x.name}${x.deliveryFolder && !x.demo ? `, practice run ${/-live-(\d+)$/.exec(x.id)?.[1] ?? 1}` : ""}`;
   document.title = c.data ? `${c.data.info.name} | ${all.find((x) => x[0] === route.screen)?.[1] ?? ""} | ${brand.name}` : brand.name;
-  const mark = { background: brand.marking.background, color: brand.marking.color }, on = route.screen === "explore";
+  const mark = { background: brand.marking.background, color: brand.marking.color };
   const bar = showMenus(menus(() => (cases ?? []).slice(0, 15).map((x): Entry => [`recent.${x.id}`, label(x)]), () => [...boot.samples.map((s: any): Entry => [`sample.${s.file}`, `${s.file.slice(0, 2)}  ${s.title}`]), "-", ["sample.huge", "Make a Huge Test Capture\u2026"]]));
   const quickOpen = async (path: string, body: object) => { const c = await asRole("intake", () => send("POST", path, body)); await loadCases(); location.hash = href(c.id, "explore"); return c; };
   useCommands({ ...Object.fromEntries(boot.samples.map((s: any) => [`sample.${s.file}`, { run: async () => { await quickOpen("/samples", { files: [s.file] }); say(s.look); } }])), "sample.huge": { run: () => win({ id: "huge", title: "Make a Huge Test Capture", w: 560, h: 330, body: <Huge open={async (m) => { await quickOpen("/samples/huge", { millions: m }); shut("huge"); }} /> }) } });
@@ -96,7 +106,7 @@ function App({ boot }: { boot: any }) {
   return <Ctx.Provider value={{ win, shut, boot, data: c.data, caseId, role, setRole, reload: c.reload, live: c.live, receiving: c.receiving, say, go }}><div className="app">
     <div className="mark" style={mark}>{brand.marking.text}</div>
     <div className="top"><MenuBar menus={bar} badges={{ Insights: { n: serious, title: `${serious} serious alert${serious === 1 ? "" : "s"}` } }} /><span className="title ell" title={c.data ? label(c.data.info) : undefined}>{c.data ? label(c.data.info) : ""}</span><span className="grow" />{c.data && c.data.phase !== "idle" && <span className="tag busy">{c.data.phase === "working" ? "Processing" : "Analyzing"}</span>}</div>
-    <main className="full">{c.error ? <div className="error">{c.error}</div> : c.data ? <><Explore key={caseId} onOpen={(f) => setOpening(f ?? [])} />{!on && Screen && <section className={`sheet s-${route.screen}`} role="dialog" aria-label={all.find((x) => x[0] === route.screen)?.[1]}><header>{INSIDE.includes(route.screen) ? <button className="sheettitle" title="Go to another insight" aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setJump({ x: r.left, y: r.bottom + 3 }); }}><b>{all.find((x) => x[0] === route.screen)?.[1]}</b> {"\u25BE"}</button> : <b>{all.find((x) => x[0] === route.screen)?.[1]}</b>}<span className="grow" />{CASE.includes(route.screen) && who}<button className="shut" aria-label="Back to the packets" title="Back to the packets (Esc)" onClick={packetsHome}><Icon name="clear" /></button></header><div className={`sheetbody ${["graph", "zeek", "pipeline", "trace", "space"].includes(route.screen) ? "full" : ""}`}><Screen key={`${caseId}/${route.screen}/${look}`} /></div></section>}</> : <Empty>{cases && !cases.length ? <Welcome samples={boot.samples} open={() => setOpening([])} start={() => setOpen(true)} /> : "Loading..."}</Empty>}</main>
+    <main className="full">{c.error ? <div className="error">{c.error}</div> : c.data ? <><Explore key={caseId} onOpen={(f) => setOpening(f ?? [])} />{shown && Screen && <RouteCtx.Provider value={shown}><Sheet key={shown.screen} id={shown.screen} name={heading} title={INSIDE.includes(shown.screen) ? <button className="sheettitle" title="Go to another insight" aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setJump({ x: r.left, y: r.bottom + 3 }); }}><b>{heading}</b> {"\u25BE"}</button> : <b>{heading}</b>} right={CASE.includes(shown.screen) && who} close={<button className="shut" aria-label="Back to the packets" title="Back to the packets (Esc)" onClick={packetsHome}><Icon name="clear" /></button>}><div className={`sheetbody ${["graph", "zeek", "pipeline", "trace", "space"].includes(shown.screen) ? "full" : ""}`}><Screen key={`${caseId}/${shown.screen}/${look}`} /></div></Sheet></RouteCtx.Provider>}</> : <Empty>{cases && !cases.length ? <Welcome samples={boot.samples} open={() => setOpening([])} start={() => setOpen(true)} /> : "Loading..."}</Empty>}</main>
     <div className="mark foot" style={mark}>{brand.marking.text}<small>{quick ? brand.disclaimer.replace(/ ?Synthetic data\.?/, "") : brand.disclaimer}</small></div>
     {wins.map((w) => <FloatWindow key={`${w.id}/${w.n}`} win={w} z={w.z} close={() => shut(w.id)} front={() => { if (w.z !== z.current) front(w.id); }} />)}
     {toast && <div className={`toast ${toast.bad ? "bad" : ""}`} role="status">{toast.text}</div>}{jump && <ContextMenu at={jump} entries={INSIGHTS} close={() => setJump(null)} />}{palette && <Palette close={() => setPalette(false)} />}{anywhere && <Anywhere close={() => setAnywhere(false)} />}{(opening || local) && <OpenDialog key={local?.path} files={opening ?? []} local={local ?? undefined} onClose={() => { setOpening(null); setLocal(null); }} opened={async (id) => { await loadCases(); setOpening(null); setLocal(null); location.hash = href(id, "explore"); }} />}{merging && c.data && <OpenDialog into={{ id: caseId, name: c.data.info.name }} onClose={() => setMerging(false)} opened={async () => { setMerging(false); await c.reload(); go("captures"); }} />}{open && <NewCase cases={cases} removed={async (id) => { await loadCases(); if (id === caseId) location.hash = "#/"; }} onClose={() => setOpen(false)} done={async (id) => { await loadCases(); setRole("intake"); location.hash = href(id, "intake"); setOpen(false); }} />}

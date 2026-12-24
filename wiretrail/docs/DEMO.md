@@ -1,8 +1,23 @@
 # The demonstration
 
-Before: start Wiretrail. It opens on the finished case, on the packet list. Type a name at the top right if you want it in the custody log. Close games and other programs that use the graphics card.
+Before: start Wiretrail. It opens on the museum case, on the packet list. Type a name at the top right if you want it in the custody log. Close games and other programs that use the graphics card.
 
 Everything on screen is computed from the capture files. If someone asks "where does that come from?", click it.
+
+## 0. The night the cameras went dark (4 minutes)
+
+The case "Operation Amber Heron" opens first. The other parts below use "Operation Silent Harbor": **File**, **Open Recent**.
+
+1. "A jeweled bird is gone from a museum. The door system's log says that the night guard, R. Okafor, switched off three cameras and opened two doors. Did he?"
+2. **Insights**, **What happened**. Scroll to Saturday, May 16. Pull the window aside by its title: the packets stay in reach.
+3. "Three cameras fall silent at 02:11, within a few seconds of each other. Five others go on, so the network was fine." Click the underlined line: those packets.
+4. "Two doors that nobody touches at night open 20 seconds later. Every command was asked for by MHM-FAC-02. That is the facilities computer, not the guard's."
+5. "And here is the guard. In the same eight minutes he signs in from his own desk, on his round, four times. The log cannot tell the two apart. The packets can."
+6. "Who sat at the facilities computer? Nobody. Before each command, about a second earlier, a server outside had spoken to it." Scroll up to Monday: the program that let it in.
+7. The chat, on the crew's own server: "bird is in the bag". Magpie writes from a home connection, and item E is that home. Ferry writes from a motel, and item D is that motel.
+8. The motel laptop had been in the museum before: on Wednesday, as a guest on the Wi-Fi. Same browser cookie, another hardware address.
+9. **Show the picture**, then play the call. "Pier 14, Sunday, 23:00." That is where to be next.
+10. **First look**, on the right: which records to ask for, with address, port and time.
 
 ## 1. It is Wireshark (60 seconds)
 

@@ -2,6 +2,18 @@
  "about": "Generated traffic. No real network, person or company is in these files.",
  "samples": [
   {
+   "file": "14-heist-museum.pcapng",
+   "files": [
+    "14-heist-museum.pcapng",
+    "15-heist-cameras-and-doors.pcapng",
+    "16-heist-crew-server.pcapng",
+    "17-heist-motel.pcapng",
+    "18-heist-home.pcapng"
+   ],
+   "title": "The night the cameras went dark",
+   "look": "A museum heist in five recordings. At 02:11 three cameras stop and a door opens, and the system's log names the night guard. Start with Insights, What happened. Did he do it?"
+  },
+  {
    "file": "01-office-morning.pcapng",
    "title": "Four hours in an office",
    "look": "An ordinary network: 42 computers, web, mail, name lookups and an updater. Nothing bad is in it. Good for getting to know the app, and the base for the huge test capture."
